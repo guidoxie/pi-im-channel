@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>pi-im-channel 本地管理台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Status Bar -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-logo">PI</div>
+        <div>
+          <h1 class="brand-title">pi-im-channel</h1>
+          <p class="brand-subtitle">双侧可插拔 IM ↔ 本地项目工作区 Agent 通道</p>
+        </div>
+      </div>
+
+      <div class="topbar-meta">
+        <div class="meta-pill" id="healthRunnerPill" title="Agent Runner 状态">
+          <span class="dot dot-muted" id="healthRunnerDot"></span>
+          <span id="healthRunnerText">检测 Runner 中...</span>
+        </div>
+        <div class="meta-pill" id="healthChannelsPill" title="已注册 IM 平台">
+          <span class="meta-label">平台</span>
+          <span id="healthChannelsText">-</span>
+        </div>
+        <div class="meta-pill meta-pill-path" id="healthDataDirPill" title="数据目录">
+          <span class="meta-label">数据目录</span>
+          <code id="healthDataDirText">-</code>
+        </div>
+        <button class="btn btn-primary" id="btnAddBot">+ 绑定项目机器人</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Bots Section -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>已绑定项目机器人</h2>
+            <p class="panel-desc">每个机器人绑定一个本地项目/工作区目录（由 AGENTS.md / CLAUDE.md 定义行为）</p>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="btnRefreshBots">刷新状态</button>
+        </div>
+
+        <div id="botGrid" class="bot-grid"></div>
+        <div id="botEmptyState" class="empty-state hidden">
+          <p class="empty-title">还没有绑定任何项目机器人</p>
+          <p class="empty-desc">点击右上角「+ 绑定项目机器人」，选择 IM 平台并绑定本地项目目录（如 <code>./examples/sample-qa-project</code>），即可在 IM 或本地调试抽屉中体验。</p>
+          <button class="btn btn-primary" id="btnEmptyAddBot">+ 立即绑定</button>
+        </div>
+      </section>
+
+      <!-- Logs Section -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>运行日志</h2>
+            <p class="panel-desc">实时记录来自 IM 与本地调试台的问答、工具调用、耗时与会话重置</p>
+          </div>
+          <div class="panel-actions">
+            <select id="logBotFilter" class="select-sm">
+              <option value="">全部机器人</option>
+            </select>
+            <button class="btn btn-ghost btn-sm" id="btnRefreshLogs">刷新日志</button>
+          </div>
+        </div>
+
+        <div id="logsContainer" class="logs-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Create / Edit Bot Modal -->
+  <div id="botModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="botModalTitle">绑定项目机器人</h3>
+        <button class="icon-btn" id="btnCloseBotModal" aria-label="关闭">✕</button>
+      </div>
+
+      <form id="botForm" class="modal-body">
+        <input type="hidden" id="botEditId" />
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="botName">机器人名称 <span class="req">*</span></label>
+            <input type="text" id="botName" required placeholder="例如：知识库问答助手" />
+          </div>
+          <div class="form-group">
+            <label for="botPlatform">IM 平台 <span class="req">*</span></label>
+            <select id="botPlatform" required></select>
+          </div>
+        </div>
+
+        <!-- Credentials Section (Dynamic per platform) -->
+        <div class="subcard">
+          <div class="subcard-header">
+            <span class="subcard-title">平台凭证接入</span>
+            <div class="tab-group hidden" id="credTabs">
+              <button type="button" class="tab-btn active" data-tab="qr" id="tabBtnQr">扫码绑定</button>
+              <button type="button" class="tab-btn" data-tab="manual" id="tabBtnManual">手动填写</button>
+            </div>
+          </div>
+
+          <!-- QR Onboarding Pane -->
+          <div id="credQrPane" class="qr-pane hidden">
+            <div class="qr-box">
+              <div id="qrPlaceholder" class="qr-placeholder">
+                <p>使用手机端扫描二维码一键创建并授权智能机器人</p>
+                <button type="button" class="btn btn-primary btn-sm" id="btnGenerateQr">生成绑定二维码</button>
+              </div>
+              <div id="qrImageWrap" class="qr-image-wrap hidden">
+                <img id="qrImage" alt="扫码绑定二维码" />
+                <div class="qr-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshQr">刷新二维码</button>
+                  <a id="qrAuthLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">打开授权页</a>
+                </div>
+              </div>
+            </div>
+            <p id="qrStatusText" class="hint-text">扫码成功后将自动填充下方凭证；如果网络受限，可随时切换「手动填写」。</p>
+          </div>
+
+          <!-- Manual Credentials Pane -->
+          <div id="credManualPane" class="cred-fields"></div>
+          <p class="hint-text" id="credOptionalHint">提示：如仅需在本地调试抽屉试用工作区，可先不勾选「立即启动 IM 长连接」并留空凭证。</p>
+        </div>
+
+        <!-- Workspace Binding -->
+        <div class="subcard">
+          <div class="subcard-header">
+            <span class="subcard-title">绑定本地项目 / 工作区目录</span>
+          </div>
+          <div class="input-with-btn">
+            <input type="text" id="botWorkspaceDir" required placeholder="例如：./examples/sample-qa-project 或 /abs/path/to/project" />
+            <button type="button" class="btn btn-secondary" id="btnInspectWorkspace">检测目录</button>
+          </div>
+          <div id="workspaceInspectBox" class="inspect-box hidden"></div>
+        </div>
+
+        <!-- Permission Profile -->
+        <div class="subcard">
+          <div class="subcard-header">
+            <span class="subcard-title">安全权限预设（均启用内置路径沙箱，严禁开放 bash）</span>
+          </div>
+          <div class="profile-grid">
+            <label class="profile-option">
+              <input type="radio" name="permissionProfile" value="readonly" checked />
+              <div>
+                <div class="profile-name">readonly（推荐 · 只读）</div>
+                <div class="profile-desc">仅 <code>read, grep, find, ls</code>，适合知识库问答与代码阅读咨询。</div>
+              </div>
+            </label>
+            <label class="profile-option">
+              <input type="radio" name="permissionProfile" value="scripts" />
+              <div>
+                <div class="profile-name">scripts（只读 + 受限脚本）</div>
+                <div class="profile-desc">只读工具 + <code>run_workspace_script</code>，仅限 <code>scripts/</code> 下白名单脚本（无 shell）。</div>
+              </div>
+            </label>
+            <label class="profile-option profile-option-warn">
+              <input type="radio" name="permissionProfile" value="workspace_rw" />
+              <div>
+                <div class="profile-name">workspace_rw（工作区读写）</div>
+                <div class="profile-desc"><code>read, grep, find, ls, edit, write</code>，严格锁定在工作区目录内，仍禁用 <code>bash</code>。</div>
+              </div>
+            </label>
+          </div>
+
+          <label class="confirm-rw hidden" id="confirmRwBox">
+            <input type="checkbox" id="confirmRwCheckbox" />
+            <span>我已知晓风险，确认允许该机器人在绑定工作区目录内修改和写入文件。</span>
+          </label>
+        </div>
+
+        <!-- Advanced Options -->
+        <div class="form-row-3">
+          <div class="form-group">
+            <label for="botModel">指定模型（可选）</label>
+            <input type="text" id="botModel" placeholder="留空使用 pi 默认模型" />
+          </div>
+          <div class="form-group">
+            <label for="botThinking">思考级别（可选）</label>
+            <select id="botThinking">
+              <option value="">默认</option>
+              <option value="off">off</option>
+              <option value="minimal">minimal</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="xhigh">xhigh</option>
+              <option value="max">max</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="botIdleMinutes">会话空闲过期（分钟）</label>
+            <input type="number" id="botIdleMinutes" min="1" max="1440" value="30" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="botWelcome">新会话欢迎语</label>
+          <textarea id="botWelcome" rows="2" placeholder="用户首次进入单聊时自动回复的欢迎语">你好！我是本地项目助手，直接发消息即可提问；发送 /new 可开启新对话。</textarea>
+        </div>
+
+        <label class="checkbox-inline">
+          <input type="checkbox" id="botEnabled" />
+          <span>保存后立即启用并建立 IM 长连接</span>
+        </label>
+
+        <div id="botFormError" class="alert-error hidden"></div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="btnCancelBotModal">取消</button>
+          <button type="submit" class="btn btn-primary" id="btnSaveBot">保存配置</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Local Debug Chat Drawer -->
+  <div id="debugDrawerBackdrop" class="drawer-backdrop hidden">
+    <aside class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <h3 id="debugBotTitle">本地调试对话</h3>
+          <p id="debugBotMeta" class="drawer-meta"></p>
+        </div>
+        <div class="drawer-header-actions">
+          <button class="btn btn-ghost btn-sm" id="btnDebugReset">新会话 (/new)</button>
+          <button class="icon-btn" id="btnCloseDebugDrawer" aria-label="关闭">✕</button>
+        </div>
+      </div>
+
+      <div id="debugMessages" class="chat-messages"></div>
+
+      <form id="debugForm" class="chat-input-bar">
+        <textarea
+          id="debugInput"
+          rows="2"
+          placeholder="输入消息测试绑定项目（Enter 发送，Shift+Enter 换行，输入 /new 重置会话）"
+        ></textarea>
+        <button type="submit" class="btn btn-primary" id="btnDebugSend">发送</button>
+      </form>
+    </aside>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
