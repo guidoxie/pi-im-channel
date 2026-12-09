@@ -12,6 +12,8 @@ import type {
   ChannelConnection,
   ChannelCredentialField,
   InboundMessage,
+  OutboundMessage,
+  OutboundMessageTarget,
   ReplyStreamHandle,
 } from "../types.js";
 import { WeComQrOnboarding } from "./qr-onboarding.js";
@@ -43,6 +45,40 @@ export function truncateUtf8Bytes(text: string, maxBytes: number): string {
     end -= 1;
   }
   return buf.subarray(0, end).toString("utf8") + suffix;
+}
+
+export function formatWeComError(err: unknown): string {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  if (err && typeof err === "object") {
+    const frame = err as { errcode?: unknown; errmsg?: unknown; message?: unknown };
+    const errcode = typeof frame.errcode === "number" ? frame.errcode : undefined;
+    const errmsg =
+      typeof frame.errmsg === "string"
+        ? frame.errmsg
+        : typeof frame.message === "string"
+          ? frame.message
+          : undefined;
+
+    if (errcode !== undefined || errmsg) {
+      const detail = [errcode !== undefined ? `errcode=${errcode}` : "", errmsg ?? ""]
+        .filter(Boolean)
+        .join(" ");
+
+      if (errcode === 846607) {
+        return `企业微信拒绝发送（${detail}）：请确认目标用户/群已先向该机器人发过消息，且未触发企业微信发送频率限制。`;
+      }
+      return `企业微信返回错误（${detail}）`;
+    }
+
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return String(err);
+    }
+  }
+  return String(err);
 }
 
 function createSilentWeComLogger(botName: string): Logger {
@@ -79,6 +115,7 @@ export class WeComAdapter implements ChannelAdapter {
     },
   ];
   readonly qrOnboarding = new WeComQrOnboarding();
+  readonly supportsProactiveSend = true;
 
   validateCredentials(credentials: Record<string, string>): string | null {
     const botId = (credentials.botId ?? "").trim();
@@ -216,6 +253,26 @@ export class WeComAdapter implements ChannelAdapter {
         });
 
         client.connect();
+      },
+
+      sendMessage: async (target: OutboundMessageTarget, message: OutboundMessage) => {
+        if (stopped || !client || !client.isConnected) {
+          throw new Error("企业微信长连接尚未就绪，无法主动发送消息");
+        }
+        const chatId = target.chatId.trim();
+        if (!chatId) {
+          throw new Error("目标 chatId 不能为空");
+        }
+        const safe = truncateUtf8Bytes(message.content, WECOM_MAX_STREAM_BYTES);
+        try {
+          const ack = await client.sendMessage(chatId, {
+            msgtype: "markdown",
+            markdown: { content: safe },
+          });
+          return { raw: ack };
+        } catch (err) {
+          throw new Error(formatWeComError(err), { cause: err });
+        }
       },
 
       stop: () => {

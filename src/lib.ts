@@ -1,6 +1,10 @@
 import { ChannelManager } from "./channels/channel-manager.js";
 import { ChannelRegistry } from "./channels/registry.js";
-import type { ChannelAdapter } from "./channels/types.js";
+import type {
+  ChannelAdapter,
+  SendMessageRequest,
+  SendMessageResult,
+} from "./channels/types.js";
 import { WeComAdapter } from "./channels/wecom/wecom-adapter.js";
 import { PiCliRunner } from "./runners/pi-cli-runner.js";
 import type { AgentRunner } from "./runners/types.js";
@@ -44,6 +48,7 @@ export interface ImChannelInstance {
   readonly taskQueue: TaskQueue;
   readonly orchestrator: ChannelOrchestrator;
   readonly channelManager: ChannelManager;
+  sendMessage(botId: string, request: SendMessageRequest): Promise<SendMessageResult>;
   start(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -93,6 +98,10 @@ export function createImChannel(options: CreateImChannelOptions = {}): ImChannel
     taskQueue,
     orchestrator,
     channelManager,
+
+    sendMessage(botId: string, request: SendMessageRequest): Promise<SendMessageResult> {
+      return channelManager.sendMessage(botId, request);
+    },
 
     async start(): Promise<void> {
       if (options.autoStartEnabledBots !== false) {

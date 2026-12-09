@@ -4,8 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
+  ChannelSendError,
+  WeComAdapter,
   buildPiCliArgs,
   createImChannel,
+  formatWeComError,
   stripWeComMentions,
   type AgentRunRequest,
   type AgentRunResult,
@@ -14,6 +17,8 @@ import {
   type ChannelAdapter,
   type ChannelCallbacks,
   type InboundMessage,
+  type OutboundMessage,
+  type OutboundMessageTarget,
   type ReplyStreamHandle,
 } from "../src/lib.js";
 import { createWebServer } from "../src/web/index.js";
@@ -21,12 +26,19 @@ import { createWebServer } from "../src/web/index.js";
 class MockAdapter implements ChannelAdapter {
   readonly platform = "mock-im";
   readonly displayName = "模拟 IM";
+  readonly supportsProactiveSend = true;
   readonly credentialFields = [
     { key: "appId", label: "App ID", type: "text" as const, required: true },
     { key: "appSecret", label: "App Secret", type: "password" as const, required: true },
   ];
 
   private callbacksByBot = new Map<string, ChannelCallbacks>();
+  readonly sentMessages: Array<{
+    botId: string;
+    target: OutboundMessageTarget;
+    message: OutboundMessage;
+  }> = [];
+  shouldFailSend = false;
 
   validateCredentials(credentials: Record<string, string>): string | null {
     if (!credentials.appId || !credentials.appSecret) {
@@ -43,6 +55,13 @@ class MockAdapter implements ChannelAdapter {
       },
       stop: () => {
         callbacks.onStatusChange({ state: "stopped" });
+      },
+      sendMessage: async (target: OutboundMessageTarget, message: OutboundMessage) => {
+        if (this.shouldFailSend) {
+          throw new Error("simulated upstream send error");
+        }
+        this.sentMessages.push({ botId: bot.id, target, message });
+        return { raw: { errcode: 0, errmsg: "ok" } };
       },
     };
   }
@@ -330,5 +349,176 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
     assert.equal(stripWeComMentions("@项目助手\u2005你好请问FAQ在哪", "group"), "你好请问FAQ在哪");
     assert.equal(stripWeComMentions("@Bot 请查一下配置", "group"), "请查一下配置");
     assert.equal(stripWeComMentions("@someone keep in single", "single"), "@someone keep in single");
+  });
+
+  it("formats raw WeCom ack error frames clearly instead of [object Object]", () => {
+    const msg846607 = formatWeComError({
+      headers: { req_id: "aibot_send_msg_1" },
+      errcode: 846607,
+      errmsg: "aibot send msg frequency limit exceeded",
+    });
+    assert.ok(msg846607.includes("846607"));
+    assert.ok(msg846607.includes("发过消息"));
+    assert.equal(msg846607.includes("[object Object]"), false);
+
+    const generic = formatWeComError({ errcode: 40003, errmsg: "invalid userid" });
+    assert.ok(generic.includes("errcode=40003"));
+    assert.ok(generic.includes("invalid userid"));
+  });
+
+  it("supports proactive outbound messaging via TS API and HTTP POST /api/bots/:id/send", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-im-send-test-"));
+    const adapter = new MockAdapter();
+    const readonlyPlatformAdapter: ChannelAdapter = {
+      platform: "passive-im",
+      displayName: "仅被动回复平台",
+      credentialFields: [],
+      validateCredentials: () => null,
+      createConnection: (_bot, callbacks) => ({
+        start: () => callbacks.onStatusChange({ state: "connected" }),
+        stop: () => callbacks.onStatusChange({ state: "stopped" }),
+      }),
+    };
+    const runner = new MockAgentRunner();
+
+    assert.equal(new WeComAdapter().supportsProactiveSend, true);
+
+    const app = createImChannel({
+      adapters: [adapter, readonlyPlatformAdapter],
+      runner,
+      dataDir: tmpDir,
+      autoStartEnabledBots: false,
+    });
+    const webServer = createWebServer(app, { port: 0 });
+
+    try {
+      const url = await webServer.start();
+
+      const bot = app.store.createBot({
+        name: "主动推送测试机器人",
+        platform: "mock-im",
+        credentials: { appId: "app_1", appSecret: "sec_1" },
+        workspaceDir: path.resolve(process.cwd(), "examples/sample-qa-project"),
+        permissionProfile: "readonly",
+        sessionIdleMinutes: 30,
+        welcomeMessage: "",
+        enabled: false,
+      });
+
+      const passiveBot = app.store.createBot({
+        name: "被动平台机器人",
+        platform: "passive-im",
+        credentials: {},
+        workspaceDir: path.resolve(process.cwd(), "examples/sample-qa-project"),
+        permissionProfile: "readonly",
+        sessionIdleMinutes: 30,
+        welcomeMessage: "",
+        enabled: true,
+      });
+
+      // Channel descriptor and serialized bots expose supportsProactiveSend
+      const channelsRes = await fetch(`${url}/api/channels`).then((r) => r.json());
+      const mockDesc = channelsRes.channels.find((c: { platform: string }) => c.platform === "mock-im");
+      const passiveDesc = channelsRes.channels.find(
+        (c: { platform: string }) => c.platform === "passive-im"
+      );
+      assert.equal(mockDesc.supportsProactiveSend, true);
+      assert.equal(passiveDesc.supportsProactiveSend, false);
+
+      // Sending while stopped returns 409 / NOT_CONNECTED
+      await assert.rejects(
+        () => app.sendMessage(bot.id, { chatId: "user_1", content: "hello" }),
+        (err: unknown) => err instanceof ChannelSendError && err.code === "NOT_CONNECTED"
+      );
+      const offlineHttp = await fetch(`${url}/api/bots/${bot.id}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: "user_1", content: "hello" }),
+      });
+      assert.equal(offlineHttp.status, 409);
+
+      // Start both bots
+      await app.channelManager.startBot(bot.id);
+      await app.channelManager.startBot(passiveBot.id);
+
+      // 1. TS library API sendMessage
+      const tsRes = await app.sendMessage(bot.id, {
+        chatId: "group_ops",
+        chatType: "group",
+        type: "markdown",
+        content: "**构建成功**\n全部检查通过",
+      });
+      assert.equal(tsRes.botConfigId, bot.id);
+      assert.equal(tsRes.platform, "mock-im");
+      assert.equal(tsRes.chatId, "group_ops");
+      assert.equal(tsRes.chatType, "group");
+      assert.equal(tsRes.type, "markdown");
+      assert.ok(tsRes.sentAt);
+      assert.equal(adapter.sentMessages.length, 1);
+      assert.deepEqual(adapter.sentMessages[0].target, { chatId: "group_ops", chatType: "group" });
+
+      // 2. Local HTTP API POST /api/bots/:id/send
+      const okHttp = await fetch(`${url}/api/bots/${bot.id}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chatId: "user_alice",
+          chatType: "single",
+          type: "text",
+          content: "定时日报已生成",
+        }),
+      });
+      assert.equal(okHttp.status, 200);
+      const okBody = await okHttp.json();
+      assert.equal(okBody.ok, true);
+      assert.equal(okBody.result.chatId, "user_alice");
+      assert.equal(okBody.result.type, "text");
+      assert.equal(adapter.sentMessages.length, 2);
+
+      // 3. Validation errors -> 400
+      const badReq = await fetch(`${url}/api/bots/${bot.id}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: "", content: "hi" }),
+      });
+      assert.equal(badReq.status, 400);
+
+      const badType = await fetch(`${url}/api/bots/${bot.id}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: "user_alice", type: "image", content: "hi" }),
+      });
+      assert.equal(badType.status, 400);
+
+      // 4. Unknown bot -> 404
+      const notFound = await fetch(`${url}/api/bots/nonexistent/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: "user_alice", content: "hi" }),
+      });
+      assert.equal(notFound.status, 404);
+
+      // 5. Unsupported platform -> 400 / NOT_SUPPORTED
+      const unsupported = await fetch(`${url}/api/bots/${passiveBot.id}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: "user_alice", content: "hi" }),
+      });
+      assert.equal(unsupported.status, 400);
+
+      // 6. Upstream failure -> 502 / SEND_FAILED
+      adapter.shouldFailSend = true;
+      const upstreamErr = await fetch(`${url}/api/bots/${bot.id}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: "user_alice", content: "hi" }),
+      });
+      assert.equal(upstreamErr.status, 502);
+      adapter.shouldFailSend = false;
+    } finally {
+      await app.stop();
+      await webServer.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

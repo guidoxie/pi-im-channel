@@ -29,9 +29,44 @@ export interface ChannelCallbacks {
   onMessage(message: InboundMessage, reply: ReplyStreamHandle): Promise<void>;
 }
 
+export type OutboundChatType = "single" | "group";
+
+export type OutboundMessageType = "markdown" | "text";
+
+export interface OutboundMessageTarget {
+  chatId: string;
+  chatType?: OutboundChatType;
+}
+
+export interface OutboundMessage {
+  type?: OutboundMessageType;
+  content: string;
+}
+
+export interface SendMessageRequest {
+  chatId: string;
+  chatType?: OutboundChatType;
+  type?: OutboundMessageType;
+  content: string;
+}
+
+export interface SendMessageResult {
+  botConfigId: string;
+  platform: string;
+  chatId: string;
+  chatType?: OutboundChatType;
+  type: OutboundMessageType;
+  sentAt: string;
+  raw?: unknown;
+}
+
 export interface ChannelConnection {
   start(): Promise<void> | void;
   stop(): Promise<void> | void;
+  sendMessage?(
+    target: OutboundMessageTarget,
+    message: OutboundMessage
+  ): Promise<{ raw?: unknown } | void> | void;
 }
 
 export interface ChannelQrGenerateResult {
@@ -57,6 +92,7 @@ export interface ChannelDescriptor {
   displayName: string;
   credentialFields: ChannelCredentialField[];
   supportsQrOnboarding: boolean;
+  supportsProactiveSend: boolean;
 }
 
 export interface ChannelAdapter {
@@ -64,6 +100,7 @@ export interface ChannelAdapter {
   readonly displayName: string;
   readonly credentialFields: ChannelCredentialField[];
   readonly qrOnboarding?: ChannelQrOnboarding;
+  readonly supportsProactiveSend?: boolean;
   validateCredentials(credentials: Record<string, string>): string | null;
   createConnection(bot: BotConfig, callbacks: ChannelCallbacks): ChannelConnection;
 }

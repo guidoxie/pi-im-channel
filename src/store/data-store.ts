@@ -389,8 +389,11 @@ export class DataStore {
         const trimmed = line.trim();
         if (!trimmed) continue;
         try {
-          const parsed = JSON.parse(trimmed) as RunLogEntry;
-          entries.push(parsed);
+          const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+          if (parsed.chatType !== "single" && parsed.chatType !== "group") {
+            continue;
+          }
+          entries.push(parsed as unknown as RunLogEntry);
         } catch {
           // ignore malformed line
         }
@@ -449,7 +452,6 @@ export class DataStore {
       all: entries.length,
       group: 0,
       single: 0,
-      debug: 0,
       error: 0,
     };
 
@@ -480,18 +482,6 @@ export class DataStore {
       }
     >();
 
-    const debugMap = new Map<
-      string,
-      {
-        chatId: string;
-        botConfigIds: Set<string>;
-        count: number;
-        errorCount: number;
-        lastAt: string;
-        lastPrompt: string;
-      }
-    >();
-
     // Entries are already sorted newest-first, so first seen is latest
     for (const entry of entries) {
       if (entry.status === "error") counts.error += 1;
@@ -516,51 +506,31 @@ export class DataStore {
         if (entry.status === "error") g.errorCount += 1;
         if (entry.botConfigId) g.botConfigIds.add(entry.botConfigId);
         if (entry.userId) g.users.add(entry.userId);
-      } else if (entry.chatType === "single") {
+      } else {
         counts.single += 1;
-      } else if (entry.chatType === "debug") {
-        counts.debug += 1;
-        const debugKey = entry.chatId || "web-debug";
-        let d = debugMap.get(debugKey);
-        if (!d) {
-          d = {
-            chatId: debugKey,
-            botConfigIds: new Set(),
-            count: 0,
-            errorCount: 0,
-            lastAt: entry.createdAt || "",
-            lastPrompt: entry.prompt || "",
-          };
-          debugMap.set(debugKey, d);
-        }
-        d.count += 1;
-        if (entry.status === "error") d.errorCount += 1;
-        if (entry.botConfigId) d.botConfigIds.add(entry.botConfigId);
       }
 
       // Track people across IM chats (single & group)
-      if (entry.chatType === "single" || entry.chatType === "group") {
-        const userKey = entry.userId || entry.chatId || "unknown-user";
-        let u = userMap.get(userKey);
-        if (!u) {
-          u = {
-            userId: userKey,
-            botConfigIds: new Set(),
-            count: 0,
-            singleCount: 0,
-            groupCount: 0,
-            errorCount: 0,
-            lastAt: entry.createdAt || "",
-            lastPrompt: entry.prompt || "",
-          };
-          userMap.set(userKey, u);
-        }
-        u.count += 1;
-        if (entry.chatType === "single") u.singleCount += 1;
-        if (entry.chatType === "group") u.groupCount += 1;
-        if (entry.status === "error") u.errorCount += 1;
-        if (entry.botConfigId) u.botConfigIds.add(entry.botConfigId);
+      const userKey = entry.userId || entry.chatId || "unknown-user";
+      let u = userMap.get(userKey);
+      if (!u) {
+        u = {
+          userId: userKey,
+          botConfigIds: new Set(),
+          count: 0,
+          singleCount: 0,
+          groupCount: 0,
+          errorCount: 0,
+          lastAt: entry.createdAt || "",
+          lastPrompt: entry.prompt || "",
+        };
+        userMap.set(userKey, u);
       }
+      u.count += 1;
+      if (entry.chatType === "single") u.singleCount += 1;
+      if (entry.chatType === "group") u.groupCount += 1;
+      if (entry.status === "error") u.errorCount += 1;
+      if (entry.botConfigId) u.botConfigIds.add(entry.botConfigId);
     }
 
     return {
@@ -584,14 +554,6 @@ export class DataStore {
         lastAt: u.lastAt,
         lastPrompt: u.lastPrompt,
       })),
-      debugChats: [...debugMap.values()].map((d) => ({
-        chatId: d.chatId,
-        botConfigIds: [...d.botConfigIds],
-        count: d.count,
-        errorCount: d.errorCount,
-        lastAt: d.lastAt,
-        lastPrompt: d.lastPrompt,
-      })),
     };
   }
 
@@ -600,7 +562,6 @@ export class DataStore {
     const latestCandidates = [
       facets.groups[0]?.lastAt,
       facets.users[0]?.lastAt,
-      facets.debugChats[0]?.lastAt,
     ].filter((v): v is string => Boolean(v));
     latestCandidates.sort((a, b) => b.localeCompare(a));
 
@@ -608,7 +569,6 @@ export class DataStore {
       total: facets.counts.all,
       groupCount: facets.counts.group,
       singleCount: facets.counts.single,
-      debugCount: facets.counts.debug,
       distinctGroups: facets.groups.length,
       distinctUsers: facets.users.length,
       errorCount: facets.counts.error,
@@ -670,18 +630,10 @@ export class DataStore {
     const peers = new Map<string, PeerBucket>();
 
     for (const entry of chronological) {
-      const chatType: RunLogChatType =
-        entry.chatType === "group" || entry.chatType === "debug" ? entry.chatType : "single";
-      const chatId = entry.chatId || (chatType === "debug" ? "web-debug" : entry.userId || "unknown");
+      const chatType: RunLogChatType = entry.chatType === "group" ? "group" : "single";
+      const chatId = entry.chatId || entry.userId || "unknown";
       const peerKey = `${chatType}:${chatId}`;
-      const displayName =
-        chatType === "debug"
-          ? chatId === "web-debug"
-            ? "本地调试"
-            : chatId
-          : chatType === "single"
-            ? entry.userId || chatId
-            : chatId;
+      const displayName = chatType === "single" ? entry.userId || chatId : chatId;
 
       let peer = peers.get(peerKey);
       if (!peer) {
@@ -763,7 +715,7 @@ export class DataStore {
     }
 
     const allPeers: ConversationPeerSummary[] = [];
-    const counts = { all: 0, group: 0, single: 0, debug: 0 };
+    const counts = { all: 0, group: 0, single: 0 };
 
     for (const peer of peers.values()) {
       const visibleSessions: ConversationSessionSummary[] = [...peer.sessions.values()]
@@ -784,8 +736,7 @@ export class DataStore {
 
       counts.all += 1;
       if (peer.chatType === "group") counts.group += 1;
-      else if (peer.chatType === "single") counts.single += 1;
-      else if (peer.chatType === "debug") counts.debug += 1;
+      else counts.single += 1;
 
       allPeers.push({
         key: peer.key,
@@ -824,9 +775,8 @@ export class DataStore {
     const targetSession = options.sessionId.trim() || "default";
 
     const matched = entries.filter((entry) => {
-      const chatType: RunLogChatType =
-        entry.chatType === "group" || entry.chatType === "debug" ? entry.chatType : "single";
-      const chatId = entry.chatId || (chatType === "debug" ? "web-debug" : entry.userId || "unknown");
+      const chatType: RunLogChatType = entry.chatType === "group" ? "group" : "single";
+      const chatId = entry.chatId || entry.userId || "unknown";
       const sessionId = entry.sessionId?.trim() || "default";
       return (
         chatType === options.chatType &&

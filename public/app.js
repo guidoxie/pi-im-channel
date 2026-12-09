@@ -1,7 +1,6 @@
 (function () {
   const ICONS = {
     chat: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.8A1.3 1.3 0 0 1 3.8 2.5h8.4a1.3 1.3 0 0 1 1.3 1.3v6.4a1.3 1.3 0 0 1-1.3 1.3H6.5L3.3 13.8a.4.4 0 0 1-.65-.32V11.5h-.15a1.3 1.3 0 0 1-1.3-1.3Z" stroke-linejoin="round"/></svg>`,
-    debug: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 4.5 7 8l-3.5 3.5M8.5 11.5h4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     config: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.3M8 12.5v1.3M2.2 8h1.3M12.5 8h1.3M3.9 3.9l.95.95M11.15 11.15l.95.95M12.1 3.9l-.95.95M4.85 11.15l-.95.95" stroke-linecap="round"/></svg>`,
     play: `<svg class="icon" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5v9l7.5-4.5L5 3.5Z"/></svg>`,
     stop: `<svg class="icon" viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>`,
@@ -11,6 +10,7 @@
     chevron: `<svg class="tree-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 4 4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     tool: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.4 3.2a2.7 2.7 0 0 0-3.3 3.6L3.3 10.6a1.3 1.3 0 0 0 1.9 1.9L9 8.7a2.7 2.7 0 0 0 3.6-3.3l-1.5 1.5-1.6-.4-.4-1.6 1.3-1.7Z" stroke-linejoin="round"/></svg>`,
     copy: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/><path d="M3 10.5v-6A1.5 1.5 0 0 1 4.5 3h6" stroke-linecap="round"/></svg>`,
+    send: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2.5 7.3 9.2M14 2.5l-4.2 11-2.5-4.3L3 6.7 14 2.5Z" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     trash: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3.2c0-.4.3-.7.7-.7h2.6c.4 0 .7.3.7.7v1.3M4.5 4.5l.6 8.3c.05.65.58 1.2 1.24 1.2h3.32c.66 0 1.2-.55 1.24-1.2l.6-8.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   };
 
@@ -27,7 +27,7 @@
       chatType: "",
       keyword: "",
       tree: {
-        counts: { all: 0, group: 0, single: 0, debug: 0 },
+        counts: { all: 0, group: 0, single: 0 },
         conversations: [],
       },
       expandedPeerKeys: new Set(),
@@ -38,10 +38,13 @@
 
     qrPollTimer: null,
     qrScode: null,
-    activeDebugBotId: null,
-    debugStreaming: false,
-    debugAbortController: null,
-    debugHistoryByBot: new Map(),
+
+    send: {
+      botId: null,
+      peers: [],
+      sending: false,
+      historyByBot: new Map(),
+    },
   };
 
   const els = {
@@ -71,7 +74,6 @@
     convCountAll: document.getElementById("convCountAll"),
     convCountGroup: document.getElementById("convCountGroup"),
     convCountSingle: document.getElementById("convCountSingle"),
-    convCountDebug: document.getElementById("convCountDebug"),
     convTree: document.getElementById("convTree"),
     convChatHeader: document.getElementById("convChatHeader"),
     convChatMessages: document.getElementById("convChatMessages"),
@@ -110,16 +112,28 @@
     botFormError: document.getElementById("botFormError"),
     btnSaveBot: document.getElementById("btnSaveBot"),
 
-    // Debug Drawer
-    debugDrawerBackdrop: document.getElementById("debugDrawerBackdrop"),
-    debugBotTitle: document.getElementById("debugBotTitle"),
-    debugBotMeta: document.getElementById("debugBotMeta"),
-    btnDebugReset: document.getElementById("btnDebugReset"),
-    btnCloseDebugDrawer: document.getElementById("btnCloseDebugDrawer"),
-    debugMessages: document.getElementById("debugMessages"),
-    debugForm: document.getElementById("debugForm"),
-    debugInput: document.getElementById("debugInput"),
-    btnDebugSend: document.getElementById("btnDebugSend"),
+    // Proactive Send Test Modal
+    sendModalBackdrop: document.getElementById("sendModalBackdrop"),
+    sendModalTitle: document.getElementById("sendModalTitle"),
+    sendBotPlatformBadge: document.getElementById("sendBotPlatformBadge"),
+    sendBotStatusChip: document.getElementById("sendBotStatusChip"),
+    sendBotStatusDot: document.getElementById("sendBotStatusDot"),
+    sendBotStatusText: document.getElementById("sendBotStatusText"),
+    btnCloseSendModal: document.getElementById("btnCloseSendModal"),
+    btnCancelSendModal: document.getElementById("btnCancelSendModal"),
+    sendForm: document.getElementById("sendForm"),
+    sendConnWarn: document.getElementById("sendConnWarn"),
+    btnRefreshSendPeers: document.getElementById("btnRefreshSendPeers"),
+    sendPeerSelect: document.getElementById("sendPeerSelect"),
+    sendChatId: document.getElementById("sendChatId"),
+    sendChatType: document.getElementById("sendChatType"),
+    sendMessageType: document.getElementById("sendMessageType"),
+    sendByteCount: document.getElementById("sendByteCount"),
+    sendContent: document.getElementById("sendContent"),
+    sendFormError: document.getElementById("sendFormError"),
+    sendHistorySection: document.getElementById("sendHistorySection"),
+    sendHistoryList: document.getElementById("sendHistoryList"),
+    btnSendSubmit: document.getElementById("btnSendSubmit"),
 
     toast: document.getElementById("toast"),
   };
@@ -529,6 +543,9 @@
       state.botsFingerprint = nextFp;
       renderBots();
     }
+    if (state.send.botId) {
+      updateSendModalBotStatus();
+    }
   }
 
   function renderBots() {
@@ -575,7 +592,6 @@
           total: 0,
           groupCount: 0,
           singleCount: 0,
-          debugCount: 0,
           distinctGroups: 0,
           distinctUsers: 0,
           errorCount: 0,
@@ -701,12 +717,12 @@
                 <button
                   type="button"
                   class="card-menu-item"
-                  data-action="debug"
+                  data-action="send"
                   data-id="${escapeHtml(bot.id)}"
-                  title="打开本地沙箱调试抽屉"
+                  title="测试通过 IM 主动推送消息"
                 >
-                  ${ICONS.debug}
-                  <span>本地调试</span>
+                  ${ICONS.send}
+                  <span>主动推送</span>
                 </button>
 
                 <button
@@ -760,14 +776,13 @@
                     <span class="popover-item-left">${ICONS.person} 单聊会话</span>
                     <span class="menu-count">${logSummary.distinctUsers}</span>
                   </button>
-                  <button type="button" class="popover-item" data-action="conv-debug" data-id="${escapeHtml(
-                    bot.id
-                  )}">
-                    <span class="popover-item-left">${ICONS.debug} 本地调试记录</span>
-                    <span class="menu-count">${logSummary.debugCount}</span>
-                  </button>
                   <div class="popover-divider"></div>
                   <div class="popover-section-label">工作区管理</div>
+                  <button type="button" class="popover-item" data-action="send" data-id="${escapeHtml(
+                    bot.id
+                  )}">
+                    <span class="popover-item-left">${ICONS.send} 主动发送测试</span>
+                  </button>
                   <button type="button" class="popover-item" data-action="copy-path" data-id="${escapeHtml(
                     bot.id
                   )}">
@@ -853,15 +868,14 @@
       if (state.conv.botId !== botId) return; // modal switched or closed
 
       state.conv.tree = tree || {
-        counts: { all: 0, group: 0, single: 0, debug: 0 },
+        counts: { all: 0, group: 0, single: 0 },
         conversations: [],
       };
 
-      const counts = state.conv.tree.counts || { all: 0, group: 0, single: 0, debug: 0 };
+      const counts = state.conv.tree.counts || { all: 0, group: 0, single: 0 };
       els.convCountAll.textContent = String(counts.all ?? 0);
       els.convCountGroup.textContent = String(counts.group ?? 0);
       els.convCountSingle.textContent = String(counts.single ?? 0);
-      els.convCountDebug.textContent = String(counts.debug ?? 0);
 
       const peers = state.conv.tree.conversations || [];
       const currentPeer = peers.find((p) => p.key === state.conv.selectedPeerKey);
@@ -929,15 +943,11 @@
     if (peer.chatType === "group") {
       return `<div class="peer-avatar peer-avatar-group">${ICONS.group}</div>`;
     }
-    if (peer.chatType === "debug") {
-      return `<div class="peer-avatar peer-avatar-debug">${ICONS.debug}</div>`;
-    }
     return `<div class="peer-avatar peer-avatar-single">${escapeHtml(initialsFor(peer.displayName))}</div>`;
   }
 
   function renderPeerTypeLabel(chatType) {
     if (chatType === "group") return `<span class="peer-type-mini peer-type-group">群聊</span>`;
-    if (chatType === "debug") return `<span class="peer-type-mini peer-type-debug">调试</span>`;
     return `<span class="peer-type-mini peer-type-single">单聊</span>`;
   }
 
@@ -1039,7 +1049,7 @@
       els.convChatMessages.innerHTML = `
         <div class="conv-chat-empty">
           <div class="conv-chat-empty-icon">${ICONS.chat}</div>
-          <div>选择左侧的联系人、群聊或本地调试会话，即可在此查看完整对话记录。</div>
+          <div>选择左侧的联系人或群聊会话，即可在此查看完整对话记录。</div>
         </div>
       `;
       return;
@@ -1070,6 +1080,13 @@
       <div class="chat-header-stats">
         <span class="chat-stat-pill">${qaTurns.length} 轮对话</span>
         ${qaTurns.length > 0 ? `<span class="chat-stat-pill">均耗时 ${formatDuration(avgMs)}</span>` : ""}
+        ${
+          peer.chatType === "single" || peer.chatType === "group"
+            ? `<button type="button" class="btn btn-secondary btn-sm" id="btnConvSendToPeer" data-chat-id="${escapeHtml(
+                peer.chatId
+              )}" data-chat-type="${escapeHtml(peer.chatType)}">${ICONS.send}<span>主动发消息</span></button>`
+            : ""
+        }
       </div>
     `;
     els.convChatHeader.classList.remove("hidden");
@@ -1100,19 +1117,9 @@
 
         const speaker = entry.userId || peer.displayName;
         const userAvatarClass =
-          entry.chatType === "group"
-            ? "im-avatar-group-user"
-            : entry.chatType === "debug"
-            ? "im-avatar-debug"
-            : "im-avatar-user";
-        const userAvatarContent =
-          entry.chatType === "debug" ? ICONS.debug : escapeHtml(initialsFor(speaker));
-        const speakerLabel =
-          entry.chatType === "group"
-            ? `@${speaker}`
-            : entry.chatType === "debug"
-            ? "本地调试"
-            : speaker;
+          entry.chatType === "group" ? "im-avatar-group-user" : "im-avatar-user";
+        const userAvatarContent = escapeHtml(initialsFor(speaker));
+        const speakerLabel = entry.chatType === "group" ? `@${speaker}` : speaker;
 
         const tools = summarizeTools(entry.toolsUsed);
         const toolsHtml =
@@ -1465,213 +1472,256 @@
     }
   }
 
-  // ---- Debug Drawer ----
+  // ---- Proactive Send Test Modal ----
 
-  function getDebugHistory(botId) {
-    if (!state.debugHistoryByBot.has(botId)) {
-      state.debugHistoryByBot.set(botId, []);
-    }
-    return state.debugHistoryByBot.get(botId);
+  const utf8Encoder = new TextEncoder();
+
+  function getActiveSendBot() {
+    return state.bots.find((b) => b.id === state.send.botId) || null;
   }
 
-  function renderDebugMessages(botId) {
-    const history = getDebugHistory(botId);
-    if (history.length === 0) {
-      els.debugMessages.innerHTML = `<div class="chat-msg chat-msg-system">发送一条消息开始本地调试（不触发真实 IM，直接测试工作区与权限守卫）</div>`;
+  function getSendHistory(botId) {
+    if (!state.send.historyByBot.has(botId)) {
+      state.send.historyByBot.set(botId, []);
+    }
+    return state.send.historyByBot.get(botId);
+  }
+
+  function updateSendByteCounter() {
+    const bytes = utf8Encoder.encode(els.sendContent.value || "").length;
+    els.sendByteCount.textContent = `${bytes} / 20000 B`;
+    els.sendByteCount.classList.toggle("is-over", bytes > 20000);
+  }
+
+  function updateSendModalBotStatus() {
+    const bot = getActiveSendBot();
+    if (!bot) return;
+
+    const runtimeState = bot.runtimeStatus?.state || "stopped";
+    const st = statusMeta(runtimeState);
+    els.sendBotPlatformBadge.textContent = `${bot.platformDisplayName || bot.platform} · ${bot.platform}`;
+    els.sendBotStatusChip.className = `status-chip ${st.chipClass}`;
+    els.sendBotStatusDot.className = `dot ${st.dot}`;
+    els.sendBotStatusText.textContent = st.label;
+
+    if (bot.supportsProactiveSend === false) {
+      els.sendConnWarn.textContent = `当前平台「${bot.platformDisplayName || bot.platform}」未声明支持主动发送消息。`;
+      els.sendConnWarn.classList.remove("hidden");
+    } else if (runtimeState !== "connected") {
+      els.sendConnWarn.textContent = `该机器人当前状态为「${st.label}」，请先在卡片底部点击「启动」并等待长连接在线后再发送测试消息。`;
+      els.sendConnWarn.classList.remove("hidden");
+    } else {
+      els.sendConnWarn.classList.add("hidden");
+      els.sendConnWarn.textContent = "";
+    }
+  }
+
+  function renderSendPeerOptions(preferredChatId = "", preferredChatType = "") {
+    const peers = state.send.peers || [];
+    if (peers.length === 0) {
+      els.sendPeerSelect.innerHTML = `<option value="">暂无 IM 会话记录（请在下方手动填写 chatId）</option>`;
       return;
     }
 
-    els.debugMessages.innerHTML = history
+    const groups = peers.filter((p) => p.chatType === "group");
+    const singles = peers.filter((p) => p.chatType === "single");
+
+    const buildOpt = (p) => {
+      const typeTag = p.chatType === "group" ? "群聊" : "单聊";
+      const extra =
+        p.chatType === "group" && p.participants?.length
+          ? `${p.participants.length}人 · ${p.turnCount}轮`
+          : `${p.turnCount}轮`;
+      const label = `[${typeTag}] ${p.chatId} (${extra} · ${formatRelativeTime(p.lastAt)})`;
+      return `<option value="${escapeHtml(p.key)}">${escapeHtml(label)}</option>`;
+    };
+
+    const parts = [`<option value="">-- 选择已有会话或下方手动填写 --</option>`];
+    if (groups.length > 0) {
+      parts.push(`<optgroup label="群聊 (${groups.length})">${groups.map(buildOpt).join("")}</optgroup>`);
+    }
+    if (singles.length > 0) {
+      parts.push(`<optgroup label="单聊 (${singles.length})">${singles.map(buildOpt).join("")}</optgroup>`);
+    }
+    els.sendPeerSelect.innerHTML = parts.join("");
+
+    if (preferredChatId) {
+      const matched = peers.find(
+        (p) =>
+          p.chatId === preferredChatId &&
+          (!preferredChatType || p.chatType === preferredChatType)
+      );
+      if (matched) {
+        els.sendPeerSelect.value = matched.key;
+      }
+    }
+  }
+
+  function renderSendHistory(botId) {
+    const history = getSendHistory(botId);
+    if (history.length === 0) {
+      els.sendHistorySection.classList.add("hidden");
+      els.sendHistoryList.innerHTML = "";
+      return;
+    }
+
+    els.sendHistorySection.classList.remove("hidden");
+    els.sendHistoryList.innerHTML = history
+      .slice(0, 10)
       .map((item) => {
-        if (item.role === "user") {
-          return `<div class="chat-msg chat-msg-user">${escapeHtml(item.text)}</div>`;
-        }
-        if (item.role === "system") {
-          return `<div class="chat-msg chat-msg-system">${escapeHtml(item.text)}</div>`;
-        }
-        if (item.role === "error") {
-          return `<div class="chat-msg chat-msg-error">${escapeHtml(item.text)}</div>`;
-        }
-        const toolsHtml =
-          item.tools && item.tools.length
-            ? `<div class="chat-tools">${item.tools
-                .map(
-                  (t) =>
-                    `<span class="tool-chip ${t.isError ? "tool-error" : ""}">${
-                      t.done ? (t.isError ? "✕" : "✓") : "…"
-                    } ${escapeHtml(t.name)}</span>`
-                )
-                .join("")}</div>`
-            : "";
-        const metaHtml = item.meta ? `<div class="chat-meta">${escapeHtml(item.meta)}</div>` : "";
-        const contentText = item.text || item.status || "思考中...";
-        return `<div class="chat-msg chat-msg-assistant">${toolsHtml}<div>${escapeHtml(
-          contentText
-        )}</div>${metaHtml}</div>`;
+        const typeLabel = item.chatType ? `${item.chatType} · ` : "";
+        return `
+          <div class="send-history-item ${item.ok ? "" : "is-error"}">
+            <div class="send-history-meta">
+              <span>${escapeHtml(typeLabel)}${escapeHtml(item.chatId)}</span>
+              <span>
+                <span class="send-history-badge">${item.ok ? "✓ 已发送" : "✕ 失败"}</span>
+                · ${escapeHtml(formatTimeWithSeconds(item.at))}
+              </span>
+            </div>
+            <div class="send-history-preview" title="${escapeHtml(item.detail)}">${escapeHtml(
+              item.detail
+            )}</div>
+          </div>
+        `;
       })
       .join("");
-
-    els.debugMessages.scrollTop = els.debugMessages.scrollHeight;
   }
 
-  function openDebugDrawer(bot) {
-    state.openPopoverBotId = null;
-    state.activeDebugBotId = bot.id;
-    els.debugBotTitle.textContent = `本地调试 · ${bot.name}`;
-    els.debugBotMeta.textContent = `${bot.permissionProfile} · ${bot.workspaceDir}`;
-    renderDebugMessages(bot.id);
-    els.debugDrawerBackdrop.classList.remove("hidden");
-    els.debugInput.focus();
-  }
-
-  function closeDebugDrawer() {
-    if (state.debugAbortController) {
-      state.debugAbortController.abort();
-      state.debugAbortController = null;
-    }
-    state.debugStreaming = false;
-    state.activeDebugBotId = null;
-    els.debugDrawerBackdrop.classList.add("hidden");
-  }
-
-  async function handleDebugReset() {
-    const botId = state.activeDebugBotId;
+  async function loadSendPeers({ preferredChatId = "", preferredChatType = "", autoFillFirst = false } = {}) {
+    const botId = state.send.botId;
     if (!botId) return;
+
+    els.sendPeerSelect.innerHTML = `<option value="">正在加载会话记录...</option>`;
     try {
-      const res = await apiJson(`/api/bots/${encodeURIComponent(botId)}/debug-reset`, {
-        method: "POST",
-        body: JSON.stringify({ chatId: "web-debug" }),
-      });
-      const history = getDebugHistory(botId);
-      history.push({
-        role: "system",
-        text: `已开启新会话（${res.sessionId}）`,
-      });
-      renderDebugMessages(botId);
-      void loadBots(true);
-      showToast("已重置调试会话");
+      const tree = await apiJson(`/api/bots/${encodeURIComponent(botId)}/conversations`);
+      if (state.send.botId !== botId) return;
+
+      const imPeers = (tree?.conversations || []).filter(
+        (p) => p.chatType === "single" || p.chatType === "group"
+      );
+      state.send.peers = imPeers;
+
+      const currentChatId = preferredChatId || els.sendChatId.value.trim();
+      const currentChatType = preferredChatType || els.sendChatType.value;
+      renderSendPeerOptions(currentChatId, currentChatType);
+
+      if (autoFillFirst && !currentChatId && imPeers.length > 0) {
+        const first = imPeers[0];
+        els.sendPeerSelect.value = first.key;
+        els.sendChatId.value = first.chatId;
+        els.sendChatType.value = first.chatType;
+      }
     } catch (err) {
-      showToast(`重置失败：${err.message}`);
+      if (state.send.botId !== botId) return;
+      state.send.peers = [];
+      els.sendPeerSelect.innerHTML = `<option value="">加载会话失败（可手动填写 chatId）</option>`;
+      showToast(`加载会话列表失败：${err.message}`);
     }
   }
 
-  async function handleDebugSubmit(e) {
+  function openSendModal(bot, preset = {}) {
+    state.openPopoverBotId = null;
+    state.send.botId = bot.id;
+    state.send.peers = [];
+
+    els.sendModalTitle.textContent = `主动发送测试 · ${bot.name}`;
+    els.sendFormError.classList.add("hidden");
+    els.sendFormError.textContent = "";
+    els.sendChatId.value = preset.chatId || "";
+    els.sendChatType.value = preset.chatType || "";
+    els.sendMessageType.value = "markdown";
+    if (!els.sendContent.value.trim()) {
+      els.sendContent.value = "";
+    }
+    updateSendByteCounter();
+    updateSendModalBotStatus();
+    renderSendHistory(bot.id);
+
+    els.sendModalBackdrop.classList.remove("hidden");
+    state.botsFingerprint = "";
+    renderBots();
+
+    void loadSendPeers({
+      preferredChatId: preset.chatId || "",
+      preferredChatType: preset.chatType || "",
+      autoFillFirst: !preset.chatId,
+    });
+    if (preset.chatId) {
+      els.sendContent.focus();
+    } else {
+      els.sendChatId.focus();
+    }
+  }
+
+  function closeSendModal() {
+    state.send.botId = null;
+    els.sendModalBackdrop.classList.add("hidden");
+  }
+
+  async function handleSendSubmit(e) {
     e.preventDefault();
-    const botId = state.activeDebugBotId;
-    if (!botId || state.debugStreaming) return;
+    const botId = state.send.botId;
+    if (!botId || state.send.sending) return;
 
-    const prompt = els.debugInput.value.trim();
-    if (!prompt) return;
+    els.sendFormError.classList.add("hidden");
+    const chatId = els.sendChatId.value.trim();
+    const chatType = els.sendChatType.value;
+    const type = els.sendMessageType.value || "markdown";
+    const content = els.sendContent.value;
 
-    els.debugInput.value = "";
-    const history = getDebugHistory(botId);
-    history.push({ role: "user", text: prompt });
+    if (!chatId) {
+      els.sendFormError.textContent = "请选择或填写目标 chatId";
+      els.sendFormError.classList.remove("hidden");
+      return;
+    }
+    if (!content.trim()) {
+      els.sendFormError.textContent = "请输入要发送的消息内容";
+      els.sendFormError.classList.remove("hidden");
+      return;
+    }
 
-    const assistantMsg = {
-      role: "assistant",
-      text: "",
-      status: "正在连接...",
-      tools: [],
-      meta: "",
-    };
-    history.push(assistantMsg);
-    renderDebugMessages(botId);
+    const payload = { chatId, type, content };
+    if (chatType) {
+      payload.chatType = chatType;
+    }
 
-    state.debugStreaming = true;
-    els.btnDebugSend.disabled = true;
-    const controller = new AbortController();
-    state.debugAbortController = controller;
+    state.send.sending = true;
+    els.btnSendSubmit.disabled = true;
+    els.btnSendSubmit.textContent = "发送中...";
+
+    const history = getSendHistory(botId);
 
     try {
-      const res = await fetch(`/api/bots/${encodeURIComponent(botId)}/debug-chat`, {
+      const res = await apiJson(`/api/bots/${encodeURIComponent(botId)}/send`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, chatId: "web-debug" }),
-        signal: controller.signal,
+        body: JSON.stringify(payload),
       });
-
-      if (!res.ok || !res.body) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `请求失败 (${res.status})`);
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = "";
-
-      const processBlock = (block) => {
-        const lines = block.split("\n");
-        let eventType = "message";
-        const dataLines = [];
-        for (const line of lines) {
-          if (line.startsWith("event:")) {
-            eventType = line.slice(6).trim();
-          } else if (line.startsWith("data:")) {
-            dataLines.push(line.slice(5).trim());
-          }
-        }
-        if (dataLines.length === 0) return;
-        let payload;
-        try {
-          payload = JSON.parse(dataLines.join("\n"));
-        } catch {
-          return;
-        }
-
-        if (eventType === "status") {
-          assistantMsg.status = payload.message || "处理中...";
-        } else if (eventType === "tool_start") {
-          assistantMsg.tools.push({ name: payload.toolName, done: false, isError: false });
-        } else if (eventType === "tool_end") {
-          const pending = [...assistantMsg.tools]
-            .reverse()
-            .find((t) => t.name === payload.toolName && !t.done);
-          if (pending) {
-            pending.done = true;
-            pending.isError = Boolean(payload.isError);
-          }
-        } else if (eventType === "delta") {
-          assistantMsg.text = payload.accumulated ?? assistantMsg.text + (payload.delta || "");
-        } else if (eventType === "done") {
-          assistantMsg.text = payload.reply || assistantMsg.text || "(无文本输出)";
-          const parts = [];
-          if (payload.sessionId) parts.push(`session: ${payload.sessionId}`);
-          if (typeof payload.durationMs === "number")
-            parts.push(formatDuration(payload.durationMs));
-          assistantMsg.meta = parts.join(" · ");
-        } else if (eventType === "error") {
-          assistantMsg.role = "error";
-          assistantMsg.text = payload.message || "执行失败";
-        }
-        renderDebugMessages(botId);
-      };
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let sep = buffer.indexOf("\n\n");
-        while (sep !== -1) {
-          const block = buffer.slice(0, sep);
-          buffer = buffer.slice(sep + 2);
-          if (block.trim()) processBlock(block);
-          sep = buffer.indexOf("\n\n");
-        }
-      }
-      if (buffer.trim()) {
-        processBlock(buffer);
-      }
+      history.unshift({
+        ok: true,
+        chatId,
+        chatType,
+        at: res.result?.sentAt || new Date().toISOString(),
+        detail: content.replace(/\s+/g, " ").trim(),
+      });
+      renderSendHistory(botId);
+      showToast(`已发送至 ${chatId}`);
     } catch (err) {
-      if (err.name !== "AbortError") {
-        assistantMsg.role = "error";
-        assistantMsg.text = `调用失败：${err.message}`;
-        renderDebugMessages(botId);
-      }
+      const msg = err.message || "发送失败";
+      els.sendFormError.textContent = msg;
+      els.sendFormError.classList.remove("hidden");
+      history.unshift({
+        ok: false,
+        chatId,
+        chatType,
+        at: new Date().toISOString(),
+        detail: msg,
+      });
+      renderSendHistory(botId);
     } finally {
-      state.debugStreaming = false;
-      state.debugAbortController = null;
-      els.btnDebugSend.disabled = false;
-      void loadBots(true);
+      state.send.sending = false;
+      els.btnSendSubmit.disabled = false;
+      els.btnSendSubmit.textContent = "立即发送";
     }
   }
 
@@ -1715,8 +1765,6 @@
       openConversationModal(bot, "group");
     } else if (action === "conv-single") {
       openConversationModal(bot, "single");
-    } else if (action === "conv-debug") {
-      openConversationModal(bot, "debug");
     } else if (action === "copy-path") {
       state.openPopoverBotId = null;
       state.botsFingerprint = "";
@@ -1726,10 +1774,8 @@
       openBotModal(bot);
       state.botsFingerprint = "";
       renderBots();
-    } else if (action === "debug") {
-      openDebugDrawer(bot);
-      state.botsFingerprint = "";
-      renderBots();
+    } else if (action === "send") {
+      openSendModal(bot);
     } else if (action === "start") {
       btn.disabled = true;
       try {
@@ -1838,6 +1884,17 @@
     }
   });
 
+  els.convChatHeader.addEventListener("click", (e) => {
+    const btn = e.target.closest("#btnConvSendToPeer");
+    if (!btn) return;
+    const bot = getActiveConvBot();
+    if (!bot) return;
+    openSendModal(bot, {
+      chatId: btn.dataset.chatId || "",
+      chatType: btn.dataset.chatType || "",
+    });
+  });
+
   els.convChatMessages.addEventListener("click", (e) => {
     const copyBtn = e.target.closest("[data-copy-msg-idx]");
     if (!copyBtn) return;
@@ -1861,8 +1918,8 @@
   // Escape closes top-most overlay
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    if (!els.debugDrawerBackdrop.classList.contains("hidden")) {
-      closeDebugDrawer();
+    if (!els.sendModalBackdrop.classList.contains("hidden")) {
+      closeSendModal();
     } else if (!els.botModalBackdrop.classList.contains("hidden")) {
       closeBotModal();
     } else if (!els.convModalBackdrop.classList.contains("hidden")) {
@@ -1895,19 +1952,37 @@
   });
   els.botForm.addEventListener("submit", (e) => void handleSaveBot(e));
 
-  // Debug Drawer Events
-  els.btnCloseDebugDrawer.addEventListener("click", closeDebugDrawer);
-  els.debugDrawerBackdrop.addEventListener("click", (e) => {
-    if (e.target === els.debugDrawerBackdrop) closeDebugDrawer();
+  // Proactive Send Modal Events
+  els.btnCloseSendModal.addEventListener("click", closeSendModal);
+  els.btnCancelSendModal.addEventListener("click", closeSendModal);
+  els.sendModalBackdrop.addEventListener("click", (e) => {
+    if (e.target === els.sendModalBackdrop) closeSendModal();
   });
-  els.btnDebugReset.addEventListener("click", () => void handleDebugReset());
-  els.debugForm.addEventListener("submit", (e) => void handleDebugSubmit(e));
-  els.debugInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+  els.btnRefreshSendPeers.addEventListener("click", () => {
+    void loadSendPeers({ autoFillFirst: false });
+    showToast("已刷新会话列表");
+  });
+  els.sendPeerSelect.addEventListener("change", () => {
+    const key = els.sendPeerSelect.value;
+    if (!key) return;
+    const peer = state.send.peers.find((p) => p.key === key);
+    if (!peer) return;
+    els.sendChatId.value = peer.chatId;
+    els.sendChatType.value = peer.chatType === "group" ? "group" : "single";
+  });
+  els.sendChatId.addEventListener("input", () => {
+    const val = els.sendChatId.value.trim();
+    const matched = state.send.peers.find((p) => p.chatId === val);
+    els.sendPeerSelect.value = matched ? matched.key : "";
+  });
+  els.sendContent.addEventListener("input", updateSendByteCounter);
+  els.sendContent.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      els.debugForm.requestSubmit();
+      els.sendForm.requestSubmit();
     }
   });
+  els.sendForm.addEventListener("submit", (e) => void handleSendSubmit(e));
 
   // Initial load + periodic status refresh
   async function init() {

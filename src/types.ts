@@ -43,8 +43,8 @@ export interface WorkspaceInspectResult {
   scripts: string[];
 }
 
-export type RunLogSource = "im" | "debug";
-export type RunLogChatType = "single" | "group" | "debug";
+export type RunLogSource = "im";
+export type RunLogChatType = "single" | "group";
 export type RunLogStatus = "ok" | "error" | "reset";
 
 export interface RunLogEntry {
@@ -96,33 +96,21 @@ export interface RunLogUserFacet {
   lastPrompt: string;
 }
 
-export interface RunLogDebugFacet {
-  chatId: string;
-  botConfigIds: string[];
-  count: number;
-  errorCount: number;
-  lastAt: string;
-  lastPrompt: string;
-}
-
 export interface RunLogFacets {
   counts: {
     all: number;
     group: number;
     single: number;
-    debug: number;
     error: number;
   };
   groups: RunLogGroupFacet[];
   users: RunLogUserFacet[];
-  debugChats: RunLogDebugFacet[];
 }
 
 export interface BotRunLogSummary {
   total: number;
   groupCount: number;
   singleCount: number;
-  debugCount: number;
   distinctGroups: number;
   distinctUsers: number;
   errorCount: number;
@@ -159,7 +147,6 @@ export interface BotConversationsTree {
     all: number;
     group: number;
     single: number;
-    debug: number;
   };
   conversations: ConversationPeerSummary[];
 }

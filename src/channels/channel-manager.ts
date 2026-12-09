@@ -1,7 +1,53 @@
 import type { DataStore } from "../store/data-store.js";
 import { createInitialRuntimeStatus, type BotConfig, type BotRuntimeStatus } from "../types.js";
 import type { ChannelRegistry } from "./registry.js";
-import type { ChannelConnection, InboundMessage, ReplyStreamHandle } from "./types.js";
+import type {
+  ChannelConnection,
+  InboundMessage,
+  OutboundMessageType,
+  ReplyStreamHandle,
+  SendMessageRequest,
+  SendMessageResult,
+} from "./types.js";
+
+export type ChannelSendErrorCode =
+  | "BOT_NOT_FOUND"
+  | "INVALID_ARGUMENT"
+  | "NOT_SUPPORTED"
+  | "NOT_CONNECTED"
+  | "SEND_FAILED";
+
+function formatUnknownError(err: unknown): string {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  if (err && typeof err === "object") {
+    const record = err as Record<string, unknown>;
+    if (typeof record.message === "string" && record.message.trim()) {
+      return record.message;
+    }
+    if (typeof record.errmsg === "string" && record.errmsg.trim()) {
+      const prefix = record.errcode !== undefined ? `errcode=${String(record.errcode)} ` : "";
+      return `${prefix}${record.errmsg}`;
+    }
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return String(err);
+    }
+  }
+  return String(err);
+}
+
+export class ChannelSendError extends Error {
+  readonly code: ChannelSendErrorCode;
+
+  constructor(code: ChannelSendErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "ChannelSendError";
+    this.code = code;
+  }
+}
 
 export type ChannelMessageHandler = (
   message: InboundMessage,
@@ -258,6 +304,91 @@ export class ChannelManager {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`[channel-manager] Failed to start bot "${bot.name}" (${bot.id}): ${msg}`);
       }
+    }
+  }
+
+  async sendMessage(botId: string, request: SendMessageRequest): Promise<SendMessageResult> {
+    const bot = this.store.getBot(botId);
+    if (!bot) {
+      throw new ChannelSendError("BOT_NOT_FOUND", `找不到机器人配置（${botId}）`);
+    }
+
+    const chatId = typeof request.chatId === "string" ? request.chatId.trim() : "";
+    if (!chatId) {
+      throw new ChannelSendError("INVALID_ARGUMENT", "请填写目标 chatId");
+    }
+
+    if (
+      request.chatType !== undefined &&
+      request.chatType !== "single" &&
+      request.chatType !== "group"
+    ) {
+      throw new ChannelSendError("INVALID_ARGUMENT", `不支持的 chatType：${String(request.chatType)}`);
+    }
+
+    if (request.type !== undefined && request.type !== "markdown" && request.type !== "text") {
+      throw new ChannelSendError("INVALID_ARGUMENT", `不支持的消息类型：${String(request.type)}`);
+    }
+
+    const rawContent = typeof request.content === "string" ? request.content : "";
+    if (!rawContent.trim()) {
+      throw new ChannelSendError("INVALID_ARGUMENT", "消息内容不能为空");
+    }
+
+    const messageType: OutboundMessageType = request.type ?? "markdown";
+
+    const adapter = this.registry.get(bot.platform);
+    const connection = this.connections.get(botId);
+    if (!connection) {
+      if (adapter && !adapter.supportsProactiveSend) {
+        throw new ChannelSendError(
+          "NOT_SUPPORTED",
+          `平台 "${adapter.displayName}" 暂不支持主动发送消息`
+        );
+      }
+      throw new ChannelSendError("NOT_CONNECTED", "机器人尚未启动，请先启动 IM 长连接后再发送消息");
+    }
+
+    if (typeof connection.sendMessage !== "function") {
+      const displayName = adapter?.displayName ?? bot.platform;
+      throw new ChannelSendError("NOT_SUPPORTED", `平台 "${displayName}" 暂不支持主动发送消息`);
+    }
+
+    const status = this.getStatus(botId);
+    if (status.state !== "connected") {
+      throw new ChannelSendError(
+        "NOT_CONNECTED",
+        `机器人当前未在线（状态：${status.state}），请等待长连接就绪后重试`
+      );
+    }
+
+    try {
+      const res = await connection.sendMessage(
+        {
+          chatId,
+          chatType: request.chatType,
+        },
+        {
+          type: messageType,
+          content: rawContent,
+        }
+      );
+
+      return {
+        botConfigId: bot.id,
+        platform: bot.platform,
+        chatId,
+        chatType: request.chatType,
+        type: messageType,
+        sentAt: new Date().toISOString(),
+        raw: res && typeof res === "object" && "raw" in res ? res.raw : undefined,
+      };
+    } catch (err) {
+      if (err instanceof ChannelSendError) {
+        throw err;
+      }
+      const msg = formatUnknownError(err);
+      throw new ChannelSendError("SEND_FAILED", `主动发送消息失败：${msg}`, { cause: err });
     }
   }
 

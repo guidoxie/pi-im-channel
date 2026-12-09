@@ -3,8 +3,8 @@ import type { SessionManager } from "./session-manager.js";
 
 export interface ChannelCommandContext {
   bot: BotConfig;
-  source: "im" | "debug";
-  chatType: "single" | "group" | "debug";
+  source: "im";
+  chatType: "single" | "group";
   chatId: string;
   userId: string;
   rawText: string;

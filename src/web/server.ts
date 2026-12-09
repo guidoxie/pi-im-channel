@@ -2,8 +2,9 @@ import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ChannelManager } from "../channels/channel-manager.js";
+import { ChannelSendError, type ChannelManager } from "../channels/channel-manager.js";
 import type { ChannelRegistry } from "../channels/registry.js";
+import type { OutboundChatType, OutboundMessageType } from "../channels/types.js";
 import type { AgentRunner } from "../runners/types.js";
 import type { ChannelOrchestrator } from "../runtime/channel-orchestrator.js";
 import type { TaskQueue } from "../runtime/task-queue.js";
@@ -91,12 +92,6 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   });
 }
 
-function writeSseEvent(res: ServerResponse, event: string, data: unknown): void {
-  if (res.writableEnded) return;
-  res.write(`event: ${event}\n`);
-  res.write(`data: ${JSON.stringify(data)}\n\n`);
-}
-
 function parsePermissionProfile(raw: unknown): PermissionProfile {
   if (raw === "scripts" || raw === "workspace_rw" || raw === "readonly") {
     return raw;
@@ -113,7 +108,7 @@ function parseThinking(raw: unknown): ThinkingLevel | undefined {
 }
 
 function parseChatType(raw: string | null): RunLogChatType | undefined {
-  if (raw === "group" || raw === "single" || raw === "debug") {
+  if (raw === "group" || raw === "single") {
     return raw;
   }
   return undefined;
@@ -199,6 +194,7 @@ export class WebServer {
     return {
       ...bot,
       platformDisplayName: adapter?.displayName ?? bot.platform,
+      supportsProactiveSend: Boolean(adapter?.supportsProactiveSend),
       credentials: this.registry.maskCredentials(bot.platform, bot.credentials),
       runtimeStatus: this.channelManager.getStatus(bot.id),
       workspaceInspect: this.store.inspectWorkspaceDir(bot.workspaceDir),
@@ -590,10 +586,10 @@ export class WebServer {
       return;
     }
 
-    // POST /api/bots/:id/debug-chat (SSE)
-    const debugChatMatch = pathname.match(/^\/api\/bots\/([^/]+)\/debug-chat$/);
-    if (method === "POST" && debugChatMatch) {
-      const id = decodeURIComponent(debugChatMatch[1]);
+    // POST /api/bots/:id/send
+    const sendMatch = pathname.match(/^\/api\/bots\/([^/]+)\/send$/);
+    if (method === "POST" && sendMatch) {
+      const id = decodeURIComponent(sendMatch[1]);
       const bot = this.store.getBot(id);
       if (!bot) {
         sendJson(res, 404, { error: `机器人不存在：${id}` });
@@ -601,64 +597,54 @@ export class WebServer {
       }
 
       const body = await readJsonBody(req);
-      const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-      const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "web-debug";
-      if (!prompt) {
-        sendJson(res, 400, { error: "请输入消息内容" });
-        return;
+      const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
+      const content = typeof body.content === "string" ? body.content : "";
+
+      let chatType: OutboundChatType | undefined;
+      if (body.chatType !== undefined && body.chatType !== null && body.chatType !== "") {
+        if (body.chatType === "single" || body.chatType === "group") {
+          chatType = body.chatType;
+        } else {
+          sendJson(res, 400, { error: `不支持的 chatType：${String(body.chatType)}（可选 single 或 group）` });
+          return;
+        }
       }
 
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-      });
-
-      const abortController = new AbortController();
-      req.on("close", () => {
-        if (!res.writableEnded) {
-          abortController.abort();
+      let messageType: OutboundMessageType | undefined;
+      if (body.type !== undefined && body.type !== null && body.type !== "") {
+        if (body.type === "markdown" || body.type === "text") {
+          messageType = body.type;
+        } else {
+          sendJson(res, 400, { error: `不支持的消息类型：${String(body.type)}（可选 markdown 或 text）` });
+          return;
         }
-      });
+      }
 
       try {
-        const result = await this.orchestrator.runDebugChat({
-          botConfigId: bot.id,
+        const result = await this.channelManager.sendMessage(bot.id, {
           chatId,
-          prompt,
-          signal: abortController.signal,
-          onStatus: (message) => writeSseEvent(res, "status", { message }),
-          onToolStart: (toolName, args) => writeSseEvent(res, "tool_start", { toolName, args }),
-          onToolEnd: (toolName, isError) => writeSseEvent(res, "tool_end", { toolName, isError }),
-          onTextDelta: (delta, accumulated) =>
-            writeSseEvent(res, "delta", { delta, accumulated }),
+          chatType,
+          type: messageType,
+          content,
         });
-        writeSseEvent(res, "done", result);
+        sendJson(res, 200, { ok: true, result });
       } catch (err) {
-        writeSseEvent(res, "error", {
-          message: err instanceof Error ? err.message : String(err),
-        });
-      } finally {
-        if (!res.writableEnded) {
-          res.end();
+        if (err instanceof ChannelSendError) {
+          const statusByCode: Record<typeof err.code, number> = {
+            BOT_NOT_FOUND: 404,
+            INVALID_ARGUMENT: 400,
+            NOT_SUPPORTED: 400,
+            NOT_CONNECTED: 409,
+            SEND_FAILED: 502,
+          };
+          sendJson(res, statusByCode[err.code] ?? 500, {
+            error: err.message,
+            code: err.code,
+          });
+          return;
         }
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
       }
-      return;
-    }
-
-    // POST /api/bots/:id/debug-reset
-    const debugResetMatch = pathname.match(/^\/api\/bots\/([^/]+)\/debug-reset$/);
-    if (method === "POST" && debugResetMatch) {
-      const id = decodeURIComponent(debugResetMatch[1]);
-      const bot = this.store.getBot(id);
-      if (!bot) {
-        sendJson(res, 404, { error: `机器人不存在：${id}` });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const chatId = typeof body.chatId === "string" && body.chatId.trim() ? body.chatId.trim() : "web-debug";
-      const result = this.orchestrator.resetDebugChat(bot.id, chatId);
-      sendJson(res, 200, { ok: true, ...result });
       return;
     }
 

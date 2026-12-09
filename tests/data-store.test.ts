@@ -74,10 +74,10 @@ describe("DataStore", () => {
         id: "log_2",
         botConfigId: "bot_b",
         platform: "feishu",
-        source: "debug",
-        chatType: "debug",
-        chatId: "web-debug",
-        userId: "local",
+        source: "im",
+        chatType: "group",
+        chatId: "grp_1",
+        userId: "u2",
         sessionId: "im-2-g1",
         prompt: "第二个问题",
         reply: "第二个回答",
@@ -152,22 +152,6 @@ describe("DataStore", () => {
         status: "ok",
         createdAt: "2026-01-02T10:10:00.000Z",
       });
-      store.appendRunLog({
-        id: "l4",
-        botConfigId: "bot_x",
-        platform: "wecom",
-        source: "debug",
-        chatType: "debug",
-        chatId: "web-debug",
-        userId: "local-debugger",
-        sessionId: "s3",
-        prompt: "本地测试一下",
-        reply: "测试正常",
-        toolsUsed: [],
-        durationMs: 40,
-        status: "ok",
-        createdAt: "2026-01-02T10:15:00.000Z",
-      });
 
       assert.equal(store.listRunLogs({ botConfigId: "bot_x", chatType: "group" }).length, 2);
       assert.equal(
@@ -180,7 +164,7 @@ describe("DataStore", () => {
       assert.equal(store.listRunLogs({ botConfigId: "bot_x", keyword: "config.json" }).length, 1);
 
       const facets = store.getRunLogFacets("bot_x");
-      assert.deepEqual(facets.counts, { all: 4, group: 2, single: 1, debug: 1, error: 1 });
+      assert.deepEqual(facets.counts, { all: 3, group: 2, single: 1, error: 1 });
       assert.equal(facets.groups.length, 1);
       assert.equal(facets.groups[0].chatId, "grp_alpha");
       assert.deepEqual(facets.groups[0].users.sort(), ["alice", "bob"]);
@@ -194,11 +178,10 @@ describe("DataStore", () => {
       assert.equal(alice.count, 2);
 
       const summary = store.getBotRunLogSummary("bot_x");
-      assert.equal(summary.total, 4);
+      assert.equal(summary.total, 3);
       assert.equal(summary.distinctGroups, 1);
       assert.equal(summary.distinctUsers, 2);
-      assert.equal(summary.debugCount, 1);
-      assert.equal(summary.lastActiveAt, "2026-01-02T10:15:00.000Z");
+      assert.equal(summary.lastActiveAt, "2026-01-02T10:10:00.000Z");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -274,7 +257,7 @@ describe("DataStore", () => {
       });
 
       const tree = store.getBotConversationsTree("bot_chat");
-      assert.deepEqual(tree.counts, { all: 2, group: 1, single: 1, debug: 0 });
+      assert.deepEqual(tree.counts, { all: 2, group: 1, single: 1 });
       assert.equal(tree.conversations.length, 2);
       // Most recently active peer first
       assert.equal(tree.conversations[0].key, "group:grp_dev");

@@ -93,7 +93,7 @@
           <div class="empty-emblem" aria-hidden="true">π</div>
           <p class="empty-title">还没有绑定任何项目机器人</p>
           <p class="empty-desc">
-            点击右上角「绑定项目机器人」，接入 IM 平台并绑定本地项目目录（如 <code>./examples/sample-qa-project</code>），即可在企业微信或本地调试台对话。
+            点击右上角「绑定项目机器人」，接入 IM 平台并绑定本地项目目录（如 <code>./examples/sample-qa-project</code>），即可在企业微信中直接对话。
           </p>
           <button type="button" class="btn btn-primary" id="btnEmptyAddBot">立即绑定第一个机器人</button>
         </div>
@@ -156,9 +156,6 @@
               </button>
               <button type="button" class="conv-type-tab" data-chat-type="single" role="tab">
                 单聊 <span class="conv-tab-num" id="convCountSingle">0</span>
-              </button>
-              <button type="button" class="conv-type-tab" data-chat-type="debug" role="tab">
-                调试 <span class="conv-tab-num" id="convCountDebug">0</span>
               </button>
             </div>
           </div>
@@ -232,7 +229,7 @@
           </div>
 
           <div id="credManualPane" class="cred-fields"></div>
-          <p class="hint-text" id="credOptionalHint">提示：如仅需在本地调试抽屉试用工作区，可先不勾选「立即启动 IM 长连接」并留空凭证。</p>
+          <p class="hint-text" id="credOptionalHint">提示：如暂未准备好凭证，可先不勾选「立即启用并建立 IM 长连接」并留空保存，稍后再补充配置。</p>
         </div>
 
         <!-- Workspace Binding -->
@@ -327,36 +324,103 @@
     </div>
   </div>
 
-  <!-- Local Debug Chat Drawer -->
-  <div id="debugDrawerBackdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="debugBotTitle">
-    <aside class="drawer-panel">
-      <div class="drawer-header">
-        <div class="drawer-header-copy">
-          <div class="modal-eyebrow">LOCAL SANDBOX DEBUGGER</div>
-          <h3 id="debugBotTitle">本地调试对话</h3>
-          <p id="debugBotMeta" class="drawer-meta"></p>
+  <!-- Proactive Send Message Test Modal -->
+  <div id="sendModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sendModalTitle">
+    <div class="modal-card send-modal-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-eyebrow">PROACTIVE MESSAGE TEST</div>
+          <div class="send-modal-title-row">
+            <h3 id="sendModalTitle">主动发送测试</h3>
+            <span class="badge badge-platform" id="sendBotPlatformBadge"></span>
+            <span class="status-chip" id="sendBotStatusChip">
+              <span class="dot dot-muted" id="sendBotStatusDot"></span>
+              <span id="sendBotStatusText">-</span>
+            </span>
+          </div>
         </div>
-        <div class="drawer-header-actions">
-          <button type="button" class="btn btn-ghost btn-sm" id="btnDebugReset">新会话 (/new)</button>
-          <button type="button" class="icon-btn" id="btnCloseDebugDrawer" aria-label="关闭">
-            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
-              <path d="m4 4 8 8M12 4l-8 8" stroke-linecap="round" />
-            </svg>
-          </button>
-        </div>
+        <button type="button" class="icon-btn" id="btnCloseSendModal" aria-label="关闭">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="m4 4 8 8M12 4l-8 8" stroke-linecap="round" />
+          </svg>
+        </button>
       </div>
 
-      <div id="debugMessages" class="chat-messages"></div>
+      <form id="sendForm" class="modal-body">
+        <div id="sendConnWarn" class="alert-warn hidden"></div>
 
-      <form id="debugForm" class="chat-input-bar">
-        <textarea
-          id="debugInput"
-          rows="2"
-          placeholder="输入消息测试绑定项目（Enter 发送，Shift+Enter 换行，/new 重置会话）"
-        ></textarea>
-        <button type="submit" class="btn btn-primary" id="btnDebugSend">发送</button>
+        <div class="subcard">
+          <div class="subcard-header">
+            <span class="subcard-title">选择目标会话（支持从会话记录选取或手动填写）</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshSendPeers">刷新会话列表</button>
+          </div>
+
+          <div class="form-group">
+            <label for="sendPeerSelect">从已有 IM 会话记录选择</label>
+            <select id="sendPeerSelect">
+              <option value="">加载中...</option>
+            </select>
+          </div>
+
+          <div class="send-target-row">
+            <div class="form-group">
+              <label for="sendChatId">目标 chatId <span class="req">*</span></label>
+              <input
+                type="text"
+                id="sendChatId"
+                required
+                placeholder="单聊填用户 userid，群聊填群 chatid"
+                autocomplete="off"
+              />
+            </div>
+            <div class="form-group">
+              <label for="sendChatType">会话类型（可选）</label>
+              <select id="sendChatType">
+                <option value="">自动</option>
+                <option value="single">单聊 (single)</option>
+                <option value="group">群聊 (group)</option>
+              </select>
+            </div>
+          </div>
+
+          <p class="hint-text">单聊填用户 <code>userid</code>，群聊填群 <code>chatid</code>；从上方选择后仍可直接编辑。</p>
+        </div>
+
+        <div class="subcard">
+          <div class="subcard-header">
+            <span class="subcard-title">消息内容</span>
+            <div class="send-meta-inline">
+              <select id="sendMessageType" class="send-type-select" aria-label="消息类型">
+                <option value="markdown">Markdown (markdown)</option>
+                <option value="text">纯文本 (text)</option>
+              </select>
+              <span class="send-byte-counter" id="sendByteCount">0 / 20000 B</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <textarea
+              id="sendContent"
+              rows="5"
+              required
+              placeholder="输入要主动推送的消息内容（支持 Markdown，Ctrl/Cmd + Enter 发送）"
+            ></textarea>
+          </div>
+        </div>
+
+        <div id="sendFormError" class="alert-error hidden"></div>
+
+        <div id="sendHistorySection" class="send-history-section hidden">
+          <div class="send-history-title">本次发送记录</div>
+          <div id="sendHistoryList" class="send-history-list"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="btnCancelSendModal">关闭</button>
+          <button type="submit" class="btn btn-primary" id="btnSendSubmit">立即发送</button>
+        </div>
       </form>
-    </aside>
+    </div>
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

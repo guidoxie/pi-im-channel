@@ -35,6 +35,7 @@ export class ChannelRegistry {
       displayName: adapter.displayName,
       credentialFields: adapter.credentialFields,
       supportsQrOnboarding: Boolean(adapter.qrOnboarding),
+      supportsProactiveSend: Boolean(adapter.supportsProactiveSend),
     }));
   }
 
