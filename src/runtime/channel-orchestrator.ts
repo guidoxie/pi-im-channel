@@ -272,6 +272,10 @@ export class ChannelOrchestrator {
     return { sessionId: reset.sessionId };
   }
 
+  rotateBotSessions(botConfigId: string): number {
+    return this.sessionManager.rotateBotSessions(botConfigId);
+  }
+
   private async executeForBot(params: {
     bot: BotConfig;
     source: "im" | "debug";

@@ -4,9 +4,16 @@ import path from "node:path";
 import type {
   BotConfig,
   BotConfigInput,
+  BotConversationsTree,
+  BotRunLogSummary,
+  ConversationPeerSummary,
+  ConversationSessionSummary,
   PermissionProfile,
   PersistedSessionRecord,
+  RunLogChatType,
   RunLogEntry,
+  RunLogFacets,
+  RunLogQueryOptions,
   WorkspaceInspectResult,
 } from "../types.js";
 
@@ -346,15 +353,14 @@ export class DataStore {
     fs.appendFileSync(logPath, JSON.stringify(entry) + "\n", "utf8");
   }
 
-  listRunLogs(options?: { botConfigId?: string; limit?: number }): RunLogEntry[] {
-    const limit = options?.limit && options.limit > 0 ? options.limit : 100;
+  private readRunLogsRaw(botConfigId?: string): RunLogEntry[] {
     this.ensureDirs();
 
     let files: string[] = [];
-    if (options?.botConfigId) {
+    if (botConfigId) {
       const singleFile = path.join(
         this.logsDir,
-        `${sanitizeFileSegment(options.botConfigId)}.jsonl`
+        `${sanitizeFileSegment(botConfigId)}.jsonl`
       );
       if (fs.existsSync(singleFile)) {
         files = [singleFile];
@@ -392,7 +398,446 @@ export class DataStore {
     }
 
     entries.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
-    return entries.slice(0, limit);
+    return entries;
+  }
+
+  listRunLogs(options?: RunLogQueryOptions): RunLogEntry[] {
+    const limit = options?.limit && options.limit > 0 ? options.limit : 100;
+    const entries = this.readRunLogsRaw(options?.botConfigId);
+    const keyword = options?.keyword?.trim().toLowerCase() || "";
+
+    const filtered = entries.filter((entry) => {
+      if (options?.chatType && entry.chatType !== options.chatType) {
+        return false;
+      }
+      if (options?.chatId && entry.chatId !== options.chatId) {
+        return false;
+      }
+      if (options?.userId && entry.userId !== options.userId) {
+        return false;
+      }
+      if (options?.status && entry.status !== options.status) {
+        return false;
+      }
+      if (keyword) {
+        const haystack = [
+          entry.prompt,
+          entry.reply,
+          entry.error,
+          entry.userId,
+          entry.chatId,
+          entry.sessionId,
+          ...(entry.toolsUsed ?? []),
+        ]
+          .filter(Boolean)
+          .join("\n")
+          .toLowerCase();
+        if (!haystack.includes(keyword)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    return filtered.slice(0, limit);
+  }
+
+  getRunLogFacets(botConfigId?: string): RunLogFacets {
+    const entries = this.readRunLogsRaw(botConfigId);
+
+    const counts = {
+      all: entries.length,
+      group: 0,
+      single: 0,
+      debug: 0,
+      error: 0,
+    };
+
+    const groupMap = new Map<
+      string,
+      {
+        chatId: string;
+        botConfigIds: Set<string>;
+        count: number;
+        errorCount: number;
+        users: Set<string>;
+        lastAt: string;
+        lastPrompt: string;
+      }
+    >();
+
+    const userMap = new Map<
+      string,
+      {
+        userId: string;
+        botConfigIds: Set<string>;
+        count: number;
+        singleCount: number;
+        groupCount: number;
+        errorCount: number;
+        lastAt: string;
+        lastPrompt: string;
+      }
+    >();
+
+    const debugMap = new Map<
+      string,
+      {
+        chatId: string;
+        botConfigIds: Set<string>;
+        count: number;
+        errorCount: number;
+        lastAt: string;
+        lastPrompt: string;
+      }
+    >();
+
+    // Entries are already sorted newest-first, so first seen is latest
+    for (const entry of entries) {
+      if (entry.status === "error") counts.error += 1;
+
+      if (entry.chatType === "group") {
+        counts.group += 1;
+        const chatKey = entry.chatId || "unknown-group";
+        let g = groupMap.get(chatKey);
+        if (!g) {
+          g = {
+            chatId: chatKey,
+            botConfigIds: new Set(),
+            count: 0,
+            errorCount: 0,
+            users: new Set(),
+            lastAt: entry.createdAt || "",
+            lastPrompt: entry.prompt || "",
+          };
+          groupMap.set(chatKey, g);
+        }
+        g.count += 1;
+        if (entry.status === "error") g.errorCount += 1;
+        if (entry.botConfigId) g.botConfigIds.add(entry.botConfigId);
+        if (entry.userId) g.users.add(entry.userId);
+      } else if (entry.chatType === "single") {
+        counts.single += 1;
+      } else if (entry.chatType === "debug") {
+        counts.debug += 1;
+        const debugKey = entry.chatId || "web-debug";
+        let d = debugMap.get(debugKey);
+        if (!d) {
+          d = {
+            chatId: debugKey,
+            botConfigIds: new Set(),
+            count: 0,
+            errorCount: 0,
+            lastAt: entry.createdAt || "",
+            lastPrompt: entry.prompt || "",
+          };
+          debugMap.set(debugKey, d);
+        }
+        d.count += 1;
+        if (entry.status === "error") d.errorCount += 1;
+        if (entry.botConfigId) d.botConfigIds.add(entry.botConfigId);
+      }
+
+      // Track people across IM chats (single & group)
+      if (entry.chatType === "single" || entry.chatType === "group") {
+        const userKey = entry.userId || entry.chatId || "unknown-user";
+        let u = userMap.get(userKey);
+        if (!u) {
+          u = {
+            userId: userKey,
+            botConfigIds: new Set(),
+            count: 0,
+            singleCount: 0,
+            groupCount: 0,
+            errorCount: 0,
+            lastAt: entry.createdAt || "",
+            lastPrompt: entry.prompt || "",
+          };
+          userMap.set(userKey, u);
+        }
+        u.count += 1;
+        if (entry.chatType === "single") u.singleCount += 1;
+        if (entry.chatType === "group") u.groupCount += 1;
+        if (entry.status === "error") u.errorCount += 1;
+        if (entry.botConfigId) u.botConfigIds.add(entry.botConfigId);
+      }
+    }
+
+    return {
+      counts,
+      groups: [...groupMap.values()].map((g) => ({
+        chatId: g.chatId,
+        botConfigIds: [...g.botConfigIds],
+        count: g.count,
+        errorCount: g.errorCount,
+        users: [...g.users],
+        lastAt: g.lastAt,
+        lastPrompt: g.lastPrompt,
+      })),
+      users: [...userMap.values()].map((u) => ({
+        userId: u.userId,
+        botConfigIds: [...u.botConfigIds],
+        count: u.count,
+        singleCount: u.singleCount,
+        groupCount: u.groupCount,
+        errorCount: u.errorCount,
+        lastAt: u.lastAt,
+        lastPrompt: u.lastPrompt,
+      })),
+      debugChats: [...debugMap.values()].map((d) => ({
+        chatId: d.chatId,
+        botConfigIds: [...d.botConfigIds],
+        count: d.count,
+        errorCount: d.errorCount,
+        lastAt: d.lastAt,
+        lastPrompt: d.lastPrompt,
+      })),
+    };
+  }
+
+  getBotRunLogSummary(botConfigId: string): BotRunLogSummary {
+    const facets = this.getRunLogFacets(botConfigId);
+    const latestCandidates = [
+      facets.groups[0]?.lastAt,
+      facets.users[0]?.lastAt,
+      facets.debugChats[0]?.lastAt,
+    ].filter((v): v is string => Boolean(v));
+    latestCandidates.sort((a, b) => b.localeCompare(a));
+
+    return {
+      total: facets.counts.all,
+      groupCount: facets.counts.group,
+      singleCount: facets.counts.single,
+      debugCount: facets.counts.debug,
+      distinctGroups: facets.groups.length,
+      distinctUsers: facets.users.length,
+      errorCount: facets.counts.error,
+      lastActiveAt: latestCandidates[0],
+    };
+  }
+
+  getBotConversationsTree(
+    botConfigId: string,
+    options?: { chatType?: RunLogChatType; keyword?: string }
+  ): BotConversationsTree {
+    // Chronological order (oldest -> newest) makes earliest title/startedAt straightforward
+    const chronological = [...this.readRunLogsRaw(botConfigId)].reverse();
+    const keyword = options?.keyword?.trim().toLowerCase() || "";
+
+    const entryMatchesKeyword = (entry: RunLogEntry): boolean => {
+      if (!keyword) return true;
+      const hay = [
+        entry.prompt,
+        entry.reply,
+        entry.error,
+        entry.userId,
+        entry.chatId,
+        entry.sessionId,
+        ...(entry.toolsUsed ?? []),
+      ]
+        .filter(Boolean)
+        .join("\n")
+        .toLowerCase();
+      return hay.includes(keyword);
+    };
+
+    type SessionBucket = {
+      sessionId: string;
+      generation?: number;
+      firstPrompt: string;
+      turnCount: number;
+      errorCount: number;
+      hasReset: boolean;
+      startedAt: string;
+      lastAt: string;
+      matchedKeyword: boolean;
+    };
+
+    type PeerBucket = {
+      key: string;
+      chatType: RunLogChatType;
+      chatId: string;
+      displayName: string;
+      participants: Set<string>;
+      turnCount: number;
+      errorCount: number;
+      lastAt: string;
+      lastPreview: string;
+      peerNameMatched: boolean;
+      sessions: Map<string, SessionBucket>;
+    };
+
+    const peers = new Map<string, PeerBucket>();
+
+    for (const entry of chronological) {
+      const chatType: RunLogChatType =
+        entry.chatType === "group" || entry.chatType === "debug" ? entry.chatType : "single";
+      const chatId = entry.chatId || (chatType === "debug" ? "web-debug" : entry.userId || "unknown");
+      const peerKey = `${chatType}:${chatId}`;
+      const displayName =
+        chatType === "debug"
+          ? chatId === "web-debug"
+            ? "本地调试"
+            : chatId
+          : chatType === "single"
+            ? entry.userId || chatId
+            : chatId;
+
+      let peer = peers.get(peerKey);
+      if (!peer) {
+        peer = {
+          key: peerKey,
+          chatType,
+          chatId,
+          displayName,
+          participants: new Set<string>(),
+          turnCount: 0,
+          errorCount: 0,
+          lastAt: entry.createdAt || "",
+          lastPreview: "",
+          peerNameMatched:
+            !keyword ||
+            displayName.toLowerCase().includes(keyword) ||
+            chatId.toLowerCase().includes(keyword),
+          sessions: new Map<string, SessionBucket>(),
+        };
+        peers.set(peerKey, peer);
+      }
+
+      if (entry.userId) {
+        peer.participants.add(entry.userId);
+        if (keyword && entry.userId.toLowerCase().includes(keyword)) {
+          peer.peerNameMatched = true;
+        }
+      }
+
+      const isReset = entry.status === "reset";
+      if (!isReset) {
+        peer.turnCount += 1;
+        if (entry.prompt?.trim()) {
+          peer.lastPreview = entry.prompt.replace(/\s+/g, " ").trim();
+        }
+      }
+      if (entry.status === "error") {
+        peer.errorCount += 1;
+      }
+      if ((entry.createdAt || "") >= peer.lastAt) {
+        peer.lastAt = entry.createdAt || peer.lastAt;
+      }
+
+      const sessionId = entry.sessionId?.trim() || "default";
+      let session = peer.sessions.get(sessionId);
+      if (!session) {
+        const genMatch = /-g(\d+)$/.exec(sessionId);
+        session = {
+          sessionId,
+          generation: genMatch ? Number(genMatch[1]) : undefined,
+          firstPrompt: "",
+          turnCount: 0,
+          errorCount: 0,
+          hasReset: false,
+          startedAt: entry.createdAt || "",
+          lastAt: entry.createdAt || "",
+          matchedKeyword: false,
+        };
+        peer.sessions.set(sessionId, session);
+      }
+
+      if (isReset) {
+        session.hasReset = true;
+      } else {
+        session.turnCount += 1;
+        if (!session.firstPrompt && entry.prompt?.trim()) {
+          session.firstPrompt = entry.prompt.replace(/\s+/g, " ").trim();
+        }
+      }
+      if (entry.status === "error") {
+        session.errorCount += 1;
+      }
+      if ((entry.createdAt || "") >= session.lastAt) {
+        session.lastAt = entry.createdAt || session.lastAt;
+      }
+      if (!session.matchedKeyword && entryMatchesKeyword(entry)) {
+        session.matchedKeyword = true;
+      }
+    }
+
+    const allPeers: ConversationPeerSummary[] = [];
+    const counts = { all: 0, group: 0, single: 0, debug: 0 };
+
+    for (const peer of peers.values()) {
+      const visibleSessions: ConversationSessionSummary[] = [...peer.sessions.values()]
+        .filter((s) => !keyword || peer.peerNameMatched || s.matchedKeyword)
+        .sort((a, b) => (b.lastAt || "").localeCompare(a.lastAt || ""))
+        .map((s) => ({
+          sessionId: s.sessionId,
+          generation: s.generation,
+          title: s.firstPrompt || (s.hasReset ? "新会话（暂无对话）" : "未命名会话"),
+          turnCount: s.turnCount,
+          errorCount: s.errorCount,
+          hasReset: s.hasReset,
+          startedAt: s.startedAt,
+          lastAt: s.lastAt,
+        }));
+
+      if (visibleSessions.length === 0) continue;
+
+      counts.all += 1;
+      if (peer.chatType === "group") counts.group += 1;
+      else if (peer.chatType === "single") counts.single += 1;
+      else if (peer.chatType === "debug") counts.debug += 1;
+
+      allPeers.push({
+        key: peer.key,
+        chatType: peer.chatType,
+        chatId: peer.chatId,
+        displayName: peer.displayName,
+        participants: [...peer.participants],
+        turnCount: peer.turnCount,
+        errorCount: peer.errorCount,
+        lastAt: peer.lastAt,
+        lastPreview: peer.lastPreview || visibleSessions[0]?.title || "",
+        sessions: visibleSessions,
+      });
+    }
+
+    allPeers.sort((a, b) => (b.lastAt || "").localeCompare(a.lastAt || ""));
+
+    const filteredPeers = options?.chatType
+      ? allPeers.filter((p) => p.chatType === options.chatType)
+      : allPeers;
+
+    return {
+      botConfigId,
+      counts,
+      conversations: filteredPeers,
+    };
+  }
+
+  listSessionMessages(options: {
+    botConfigId: string;
+    chatType: RunLogChatType;
+    chatId: string;
+    sessionId: string;
+  }): RunLogEntry[] {
+    const entries = this.readRunLogsRaw(options.botConfigId);
+    const targetSession = options.sessionId.trim() || "default";
+
+    const matched = entries.filter((entry) => {
+      const chatType: RunLogChatType =
+        entry.chatType === "group" || entry.chatType === "debug" ? entry.chatType : "single";
+      const chatId = entry.chatId || (chatType === "debug" ? "web-debug" : entry.userId || "unknown");
+      const sessionId = entry.sessionId?.trim() || "default";
+      return (
+        chatType === options.chatType &&
+        chatId === options.chatId &&
+        sessionId === targetSession
+      );
+    });
+
+    // Chronological order (oldest -> newest) for chat timeline rendering
+    matched.sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
+    return matched;
   }
 
   inspectWorkspaceDir(dirPath: string): WorkspaceInspectResult {

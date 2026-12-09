@@ -63,6 +63,17 @@ describe("SessionManager", () => {
       const persisted = reloaded.getOrCreateSession("bot_a", "chat_1", 30);
       assert.equal(persisted.generation, 3);
       assert.equal(persisted.sessionId, reset.sessionId);
+
+      // Rotate all sessions for bot_a only (e.g. when workspaceDir changes)
+      reloaded.getOrCreateSession("bot_a", "chat_2", 30);
+      const otherBot = reloaded.getOrCreateSession("bot_b", "chat_1", 30);
+      const count = reloaded.rotateBotSessions("bot_a");
+      assert.equal(count, 2);
+
+      assert.equal(reloaded.getOrCreateSession("bot_a", "chat_1", 30).generation, 4);
+      assert.equal(reloaded.getOrCreateSession("bot_a", "chat_2", 30).generation, 2);
+      // Other bot unaffected
+      assert.equal(reloaded.getOrCreateSession("bot_b", "chat_1", 30).sessionId, otherBot.sessionId);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

@@ -142,6 +142,29 @@ export class SessionManager {
     return existing ? { ...existing } : undefined;
   }
 
+  rotateBotSessions(botConfigId: string): number {
+    const now = this.nowFn();
+    let rotatedCount = 0;
+
+    for (const [key, rec] of this.sessions.entries()) {
+      if (rec.botConfigId !== botConfigId) continue;
+      const nextGeneration = rec.generation + 1;
+      const nextSessionId = buildPiSessionId(botConfigId, rec.chatId, nextGeneration);
+      this.sessions.set(key, {
+        ...rec,
+        generation: nextGeneration,
+        sessionId: nextSessionId,
+        lastActiveAt: now,
+      });
+      rotatedCount += 1;
+    }
+
+    if (rotatedCount > 0) {
+      this.persist();
+    }
+    return rotatedCount;
+  }
+
   private persist(): void {
     if (!this.store) return;
     const obj: Record<string, PersistedSessionRecord> = {};

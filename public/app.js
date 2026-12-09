@@ -1,9 +1,41 @@
 (function () {
+  const ICONS = {
+    chat: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.8A1.3 1.3 0 0 1 3.8 2.5h8.4a1.3 1.3 0 0 1 1.3 1.3v6.4a1.3 1.3 0 0 1-1.3 1.3H6.5L3.3 13.8a.4.4 0 0 1-.65-.32V11.5h-.15a1.3 1.3 0 0 1-1.3-1.3Z" stroke-linejoin="round"/></svg>`,
+    debug: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 4.5 7 8l-3.5 3.5M8.5 11.5h4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    config: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.3M8 12.5v1.3M2.2 8h1.3M12.5 8h1.3M3.9 3.9l.95.95M11.15 11.15l.95.95M12.1 3.9l-.95.95M4.85 11.15l-.95.95" stroke-linecap="round"/></svg>`,
+    play: `<svg class="icon" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5v9l7.5-4.5L5 3.5Z"/></svg>`,
+    stop: `<svg class="icon" viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>`,
+    more: `<svg class="icon" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></svg>`,
+    group: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="5.5" r="2.1"/><path d="M2.2 13c0-2 1.7-3.4 3.8-3.4s3.8 1.4 3.8 3.4" stroke-linecap="round"/><circle cx="11.2" cy="6.2" r="1.7"/><path d="M11 9.8c1.6.2 2.8 1.3 2.8 3.2" stroke-linecap="round"/></svg>`,
+    person: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.5" r="2.4"/><path d="M3.2 13.2c0-2.2 2.1-3.6 4.8-3.6s4.8 1.4 4.8 3.6" stroke-linecap="round"/></svg>`,
+    chevron: `<svg class="tree-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 4 4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    tool: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.4 3.2a2.7 2.7 0 0 0-3.3 3.6L3.3 10.6a1.3 1.3 0 0 0 1.9 1.9L9 8.7a2.7 2.7 0 0 0 3.6-3.3l-1.5 1.5-1.6-.4-.4-1.6 1.3-1.7Z" stroke-linejoin="round"/></svg>`,
+    copy: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/><path d="M3 10.5v-6A1.5 1.5 0 0 1 4.5 3h6" stroke-linecap="round"/></svg>`,
+    trash: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3.2c0-.4.3-.7.7-.7h2.6c.4 0 .7.3.7.7v1.3M4.5 4.5l.6 8.3c.05.65.58 1.2 1.24 1.2h3.32c.66 0 1.2-.55 1.24-1.2l.6-8.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  };
+
   const state = {
     health: null,
     channels: [],
     bots: [],
-    logs: [],
+    botsFingerprint: "",
+    hasInitialBotsRendered: false,
+    openPopoverBotId: null,
+
+    conv: {
+      botId: null,
+      chatType: "",
+      keyword: "",
+      tree: {
+        counts: { all: 0, group: 0, single: 0, debug: 0 },
+        conversations: [],
+      },
+      expandedPeerKeys: new Set(),
+      selectedPeerKey: null,
+      selectedSessionId: null,
+      messages: [],
+    },
+
     qrPollTimer: null,
     qrScode: null,
     activeDebugBotId: null,
@@ -21,13 +53,30 @@
     btnAddBot: document.getElementById("btnAddBot"),
     btnEmptyAddBot: document.getElementById("btnEmptyAddBot"),
     btnRefreshBots: document.getElementById("btnRefreshBots"),
+    botCountBadge: document.getElementById("botCountBadge"),
+    botsLiveSummary: document.getElementById("botsLiveSummary"),
     botGrid: document.getElementById("botGrid"),
     botEmptyState: document.getElementById("botEmptyState"),
-    logBotFilter: document.getElementById("logBotFilter"),
-    btnRefreshLogs: document.getElementById("btnRefreshLogs"),
-    logsContainer: document.getElementById("logsContainer"),
 
-    // Modal
+    // Bot Conversation Chat Modal
+    convModalBackdrop: document.getElementById("convModalBackdrop"),
+    convBotEmblem: document.getElementById("convBotEmblem"),
+    convModalTitle: document.getElementById("convModalTitle"),
+    convBotPlatformBadge: document.getElementById("convBotPlatformBadge"),
+    convModalMeta: document.getElementById("convModalMeta"),
+    btnRefreshConv: document.getElementById("btnRefreshConv"),
+    btnCloseConvModal: document.getElementById("btnCloseConvModal"),
+    convSearchInput: document.getElementById("convSearchInput"),
+    convTypeTabs: document.getElementById("convTypeTabs"),
+    convCountAll: document.getElementById("convCountAll"),
+    convCountGroup: document.getElementById("convCountGroup"),
+    convCountSingle: document.getElementById("convCountSingle"),
+    convCountDebug: document.getElementById("convCountDebug"),
+    convTree: document.getElementById("convTree"),
+    convChatHeader: document.getElementById("convChatHeader"),
+    convChatMessages: document.getElementById("convChatMessages"),
+
+    // Bot Config Modal
     botModalBackdrop: document.getElementById("botModalBackdrop"),
     botModalTitle: document.getElementById("botModalTitle"),
     btnCloseBotModal: document.getElementById("btnCloseBotModal"),
@@ -83,6 +132,208 @@
       .replace(/"/g, "&quot;");
   }
 
+  // Safe, dependency-free Markdown renderer (escapes all raw HTML first)
+  function renderMarkdown(raw) {
+    const text = String(raw ?? "").replace(/\r\n?/g, "\n");
+    if (!text.trim()) return "";
+
+    const codeBlocks = [];
+    const withCodeTokens = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = codeBlocks.length;
+      const cls = lang ? ` class="lang-${escapeHtml(lang)}"` : "";
+      codeBlocks.push(`<pre><code${cls}>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`);
+      return `\n@@CODEBLOCK_${idx}@@\n`;
+    });
+
+    const formatInline = (line) => {
+      const inlineCodes = [];
+      let s = escapeHtml(line);
+      s = s.replace(/`([^`]+)`/g, (_, code) => {
+        const idx = inlineCodes.length;
+        inlineCodes.push(`<code>${code}</code>`);
+        return `@@INLINECODE_${idx}@@`;
+      });
+      // Safe http/https links only
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+        return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+      });
+      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+      s = s.replace(/@@INLINECODE_(\d+)@@/g, (_, i) => inlineCodes[Number(i)] || "");
+      return s;
+    };
+
+    const splitTableRow = (rowLine) => {
+      let s = rowLine.trim();
+      if (s.startsWith("|")) s = s.slice(1);
+      if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+      const cells = [];
+      let buf = "";
+      let inCode = false;
+      for (let k = 0; k < s.length; k += 1) {
+        const ch = s[k];
+        if (ch === "\\" && !inCode && k + 1 < s.length && s[k + 1] === "|") {
+          buf += "|";
+          k += 1;
+          continue;
+        }
+        if (ch === "`") {
+          inCode = !inCode;
+          buf += ch;
+          continue;
+        }
+        if (ch === "|" && !inCode) {
+          cells.push(buf.trim());
+          buf = "";
+          continue;
+        }
+        buf += ch;
+      }
+      cells.push(buf.trim());
+      return cells;
+    };
+
+    const parseTableAlignments = (sepLine) => {
+      if (!sepLine || !sepLine.includes("|")) return null;
+      const cells = splitTableRow(sepLine);
+      if (cells.length === 0) return null;
+      const aligns = [];
+      for (const cell of cells) {
+        if (!/^:?-{2,}:?$/.test(cell)) return null;
+        if (cell.startsWith(":") && cell.endsWith(":")) aligns.push("center");
+        else if (cell.endsWith(":")) aligns.push("right");
+        else aligns.push("left");
+      }
+      return aligns;
+    };
+
+    const isTableStart = (idx) => {
+      if (idx + 1 >= lines.length) return false;
+      if (!lines[idx].includes("|")) return false;
+      return parseTableAlignments(lines[idx + 1]) !== null;
+    };
+
+    const lines = withCodeTokens.split("\n");
+    const out = [];
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+
+      const codeToken = /^@@CODEBLOCK_(\d+)@@$/.exec(trimmed);
+      if (codeToken) {
+        out.push(codeBlocks[Number(codeToken[1])] || "");
+        i += 1;
+        continue;
+      }
+
+      if (isTableStart(i)) {
+        const headers = splitTableRow(lines[i]);
+        const aligns = parseTableAlignments(lines[i + 1]) || [];
+        const colCount = Math.max(headers.length, aligns.length);
+        i += 2;
+
+        const bodyRows = [];
+        while (i < lines.length && lines[i].trim() !== "" && lines[i].includes("|")) {
+          bodyRows.push(splitTableRow(lines[i]));
+          i += 1;
+        }
+
+        const alignAttr = (colIdx) => {
+          const al = aligns[colIdx];
+          return al && al !== "left" ? ` style="text-align:${al}"` : "";
+        };
+
+        const thead = `<thead><tr>${Array.from({ length: colCount }, (_, c) =>
+          `<th${alignAttr(c)}>${formatInline(headers[c] ?? "")}</th>`
+        ).join("")}</tr></thead>`;
+
+        const tbody = bodyRows.length
+          ? `<tbody>${bodyRows
+              .map(
+                (row) =>
+                  `<tr>${Array.from({ length: colCount }, (_, c) =>
+                    `<td${alignAttr(c)}>${formatInline(row[c] ?? "")}</td>`
+                  ).join("")}</tr>`
+              )
+              .join("")}</tbody>`
+          : "";
+
+        out.push(`<div class="md-table-wrap"><table>${thead}${tbody}</table></div>`);
+        continue;
+      }
+
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+        out.push("<hr />");
+        i += 1;
+        continue;
+      }
+
+      const heading = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+      if (heading) {
+        const level = heading[1].length;
+        out.push(`<h${level}>${formatInline(heading[2])}</h${level}>`);
+        i += 1;
+        continue;
+      }
+
+      if (trimmed.startsWith(">")) {
+        const quoteLines = [];
+        while (i < lines.length && lines[i].trim().startsWith(">")) {
+          quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
+          i += 1;
+        }
+        out.push(`<blockquote>${quoteLines.map(formatInline).join("<br />")}</blockquote>`);
+        continue;
+      }
+
+      if (/^[-*+]\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+          items.push(`<li>${formatInline(lines[i].trim().replace(/^[-*+]\s+/, ""))}</li>`);
+          i += 1;
+        }
+        out.push(`<ul>${items.join("")}</ul>`);
+        continue;
+      }
+
+      if (/^\d+\.\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          items.push(`<li>${formatInline(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>`);
+          i += 1;
+        }
+        out.push(`<ol>${items.join("")}</ol>`);
+        continue;
+      }
+
+      const paraLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !isTableStart(i) &&
+        !/^@@CODEBLOCK_\d+@@$/.test(lines[i].trim()) &&
+        !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+        !lines[i].trim().startsWith(">") &&
+        !/^[-*+]\s+/.test(lines[i].trim()) &&
+        !/^\d+\.\s+/.test(lines[i].trim()) &&
+        !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim())
+      ) {
+        paraLines.push(formatInline(lines[i]));
+        i += 1;
+      }
+      out.push(`<p>${paraLines.join("<br />")}</p>`);
+    }
+
+    return out.join("");
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     els.toast.textContent = msg;
@@ -91,6 +342,26 @@
     toastTimer = setTimeout(() => {
       els.toast.classList.add("hidden");
     }, 2800);
+  }
+
+  async function copyToClipboard(text, successMsg) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      showToast(successMsg || "已复制到剪贴板");
+    } catch {
+      showToast("复制失败，请手动复制");
+    }
   }
 
   async function apiJson(url, options = {}) {
@@ -108,16 +379,16 @@
   function statusMeta(runtimeState) {
     switch (runtimeState) {
       case "connected":
-        return { label: "在线", dot: "dot-ok" };
+        return { label: "在线", dot: "dot-ok dot-pulse", chipClass: "status-connected" };
       case "connecting":
-        return { label: "连接中", dot: "dot-warn" };
+        return { label: "连接中", dot: "dot-warn", chipClass: "" };
       case "reconnecting":
-        return { label: "重连中", dot: "dot-warn" };
+        return { label: "重连中", dot: "dot-warn", chipClass: "" };
       case "error":
-        return { label: "异常", dot: "dot-error" };
+        return { label: "异常", dot: "dot-error", chipClass: "status-error" };
       case "stopped":
       default:
-        return { label: "已停止", dot: "dot-muted" };
+        return { label: "已停止", dot: "dot-muted", chipClass: "" };
     }
   }
 
@@ -131,17 +402,73 @@
     if (!iso) return "-";
     try {
       const d = new Date(iso);
-      return d.toLocaleString("zh-CN", {
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(
+        d.getMinutes()
+      )}`;
     } catch {
       return iso;
     }
   }
+
+  function formatTimeWithSeconds(iso) {
+    if (!iso) return "-";
+    try {
+      const d = new Date(iso);
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(
+        d.getMinutes()
+      )}:${pad(d.getSeconds())}`;
+    } catch {
+      return iso;
+    }
+  }
+
+  function formatRelativeTime(iso) {
+    if (!iso) return "无记录";
+    const ts = Date.parse(iso);
+    if (!Number.isFinite(ts)) return "-";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return "刚刚";
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m 前`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h 前`;
+    if (diffSec < 86400 * 7) return `${Math.floor(diffSec / 86400)}d 前`;
+    return formatTime(iso).slice(0, 5);
+  }
+
+  function formatDuration(ms) {
+    const val = Number(ms);
+    if (!Number.isFinite(val) || val <= 0) return "0ms";
+    if (val < 1000) return `${Math.round(val)}ms`;
+    if (val < 60000) return `${(val / 1000).toFixed(1)}s`;
+    const mins = Math.floor(val / 60000);
+    const secs = Math.round((val % 60000) / 1000);
+    return `${mins}m ${secs}s`;
+  }
+
+  function initialsFor(label) {
+    const clean = String(label || "?").trim();
+    if (!clean) return "?";
+    const caps = clean.match(/[A-Z]/g);
+    if (caps && caps.length >= 2) {
+      return `${caps[0]}${caps[1]}`;
+    }
+    const parts = clean.split(/[\s._-]+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+    return clean.slice(0, 2).toUpperCase();
+  }
+
+  function summarizeTools(toolsUsed) {
+    const counts = new Map();
+    for (const t of toolsUsed || []) {
+      counts.set(t, (counts.get(t) || 0) + 1);
+    }
+    return [...counts.entries()].map(([name, count]) => (count > 1 ? `${name} ×${count}` : name));
+  }
+
+  // ---- Health & Channels ----
 
   async function loadHealthAndChannels() {
     const [health, channelsRes] = await Promise.all([
@@ -152,14 +479,21 @@
     state.channels = channelsRes.channels || [];
 
     const runner = health.runner || {};
-    els.healthRunnerDot.className = `dot ${runner.ok ? "dot-ok" : "dot-error"}`;
-    els.healthRunnerText.textContent = `${runner.name || "runner"} · ${runner.detail || (runner.ok ? "就绪" : "异常")}`;
+    els.healthRunnerDot.className = `dot ${runner.ok ? "dot-ok dot-pulse" : "dot-error"}`;
+    els.healthRunnerText.textContent = `${runner.name || "runner"} · ${
+      runner.detail || (runner.ok ? "就绪" : "异常")
+    }`;
 
-    const chNames = state.channels.map((c) => `${c.displayName}(${c.platform})`).join(" / ");
-    els.healthChannelsText.textContent = `${state.channels.length} 个 · ${chNames || "无"}`;
+    const chNames = state.channels.map((c) => c.displayName).join(" / ");
+    const queue = health.queue || {};
+    const queueInfo =
+      typeof queue.maxConcurrency === "number"
+        ? ` · 并发 ${queue.active ?? 0}/${queue.maxConcurrency}`
+        : "";
+    els.healthChannelsText.textContent = `${chNames || "无"}${queueInfo}`;
 
     els.healthDataDirText.textContent = health.dataDir || "-";
-    els.healthDataDirPill.title = health.dataDir || "";
+    els.healthDataDirPill.title = health.dataDir ? `点击复制：${health.dataDir}` : "";
 
     renderPlatformOptions();
   }
@@ -169,7 +503,9 @@
     els.botPlatform.innerHTML = state.channels
       .map(
         (c) =>
-          `<option value="${escapeHtml(c.platform)}">${escapeHtml(c.displayName)} (${escapeHtml(c.platform)})</option>`
+          `<option value="${escapeHtml(c.platform)}">${escapeHtml(c.displayName)} (${escapeHtml(
+            c.platform
+          )})</option>`
       )
       .join("");
     if (prev && state.channels.some((c) => c.platform === prev)) {
@@ -177,14 +513,45 @@
     }
   }
 
-  async function loadBots() {
+  // ---- Bots Grid ----
+
+  async function loadBots(forceRender = false) {
     const res = await apiJson("/api/bots");
-    state.bots = res.bots || [];
-    renderBots();
-    renderLogBotFilter();
+    const bots = res.bots || [];
+    const nextFp = JSON.stringify({
+      bots,
+      openConvBot: state.conv.botId,
+      openPopover: state.openPopoverBotId,
+    });
+
+    state.bots = bots;
+    if (forceRender || nextFp !== state.botsFingerprint) {
+      state.botsFingerprint = nextFp;
+      renderBots();
+    }
   }
 
   function renderBots() {
+    els.botCountBadge.textContent = String(state.bots.length);
+
+    const onlineCount = state.bots.filter((b) => b.runtimeStatus?.state === "connected").length;
+    const activeTasksTotal = state.bots.reduce(
+      (sum, b) => sum + (b.runtimeStatus?.activeTasks ?? 0),
+      0
+    );
+    const totalLogs = state.bots.reduce((sum, b) => sum + (b.logSummary?.total ?? 0), 0);
+
+    els.botsLiveSummary.innerHTML =
+      state.bots.length > 0
+        ? `
+          <span class="live-summary-pill"><span class="dot ${
+            onlineCount > 0 ? "dot-ok" : "dot-muted"
+          }"></span>在线 ${onlineCount}/${state.bots.length}</span>
+          <span class="live-summary-pill">执行中 ${activeTasksTotal}</span>
+          <span class="live-summary-pill">累计对话 ${totalLogs}</span>
+        `
+        : "";
+
     if (state.bots.length === 0) {
       els.botGrid.innerHTML = "";
       els.botEmptyState.classList.remove("hidden");
@@ -192,146 +559,626 @@
     }
     els.botEmptyState.classList.add("hidden");
 
-    els.botGrid.innerHTML = state.bots
-      .map((bot) => {
-        const st = statusMeta(bot.runtimeStatus?.state);
-        const isRunning =
-          bot.runtimeStatus?.state && bot.runtimeStatus.state !== "stopped";
-        const inspect = bot.workspaceInspect || {};
-        const docFlags = [];
-        if (inspect.hasAgentsMd) docFlags.push("AGENTS.md");
-        if (inspect.hasClaudeMd) docFlags.push("CLAUDE.md");
-        if (inspect.isGitRepo) docFlags.push("Git");
+    const shouldAnimate = !state.hasInitialBotsRendered;
+    state.hasInitialBotsRendered = true;
 
-        const workspaceSummary = inspect.exists && inspect.isDirectory
-          ? `${docFlags.length ? docFlags.join(" · ") : "未检测到 AGENTS.md"} · ${inspect.markdownFileCount ?? 0} 个 .md${
-              inspect.scripts?.length ? ` · ${inspect.scripts.length} 个脚本` : ""
-            }`
-          : "目录不存在或不可访问";
+    els.botGrid.innerHTML = state.bots
+      .map((bot, idx) => {
+        const runtimeState = bot.runtimeStatus?.state || "stopped";
+        const st = statusMeta(runtimeState);
+        const isRunning = runtimeState !== "stopped";
+        const isConvOpen = state.conv.botId === bot.id;
+        const isPopoverOpen = state.openPopoverBotId === bot.id;
+
+        const inspect = bot.workspaceInspect || {};
+        const logSummary = bot.logSummary || {
+          total: 0,
+          groupCount: 0,
+          singleCount: 0,
+          debugCount: 0,
+          distinctGroups: 0,
+          distinctUsers: 0,
+          errorCount: 0,
+        };
+
+        const flagsHtml = [];
+        if (inspect.exists && inspect.isDirectory) {
+          flagsHtml.push(
+            inspect.hasAgentsMd
+              ? `<span class="ws-flag ws-flag-ok">AGENTS.md</span>`
+              : `<span class="ws-flag">无 AGENTS.md</span>`
+          );
+          if (inspect.hasClaudeMd) flagsHtml.push(`<span class="ws-flag ws-flag-ok">CLAUDE.md</span>`);
+          if (inspect.isGitRepo) flagsHtml.push(`<span class="ws-flag">Git</span>`);
+          flagsHtml.push(`<span class="ws-flag">${inspect.markdownFileCount ?? 0} .md</span>`);
+          if (inspect.scripts?.length) {
+            flagsHtml.push(`<span class="ws-flag">${inspect.scripts.length} scripts</span>`);
+          }
+        } else {
+          flagsHtml.push(`<span class="ws-flag ws-flag-warn">目录不可访问</span>`);
+        }
 
         const errorHtml = bot.runtimeStatus?.lastError
           ? `<div class="bot-error-banner">${escapeHtml(bot.runtimeStatus.lastError)}</div>`
           : "";
 
+        const animStyle = shouldAnimate ? `style="animation-delay:${idx * 55}ms"` : "";
+
         return `
-          <article class="bot-card" data-bot-id="${escapeHtml(bot.id)}">
-            <div class="bot-card-top">
-              <div class="bot-title-wrap">
-                <h3 class="bot-name">${escapeHtml(bot.name)}</h3>
-                <div class="badge-row">
-                  <span class="badge badge-platform">${escapeHtml(bot.platformDisplayName || bot.platform)} (${escapeHtml(bot.platform)})</span>
-                  <span class="badge badge-${escapeHtml(bot.permissionProfile)}">${escapeHtml(profileLabel(bot.permissionProfile))}</span>
+          <article
+            class="bot-card state-${escapeHtml(runtimeState)} ${isConvOpen ? "is-log-active" : ""} ${
+              shouldAnimate ? "animate-in" : ""
+            }"
+            data-bot-id="${escapeHtml(bot.id)}"
+            ${animStyle}
+          >
+            <div class="bot-card-accent-bar"></div>
+            <div class="bot-card-body">
+              <div class="bot-card-top">
+                <div class="bot-title-wrap">
+                  <div class="bot-name-row">
+                    <h3 class="bot-name" title="${escapeHtml(bot.name)}">${escapeHtml(bot.name)}</h3>
+                  </div>
+                  <div class="badge-row">
+                    <span class="badge badge-platform">${escapeHtml(
+                      bot.platformDisplayName || bot.platform
+                    )} · ${escapeHtml(bot.platform)}</span>
+                    <span class="badge badge-${escapeHtml(bot.permissionProfile)}">${escapeHtml(
+                      profileLabel(bot.permissionProfile)
+                    )}</span>
+                  </div>
+                </div>
+                <div class="status-chip ${st.chipClass}">
+                  <span class="dot ${st.dot}"></span>
+                  <span>${st.label}</span>
                 </div>
               </div>
-              <div class="status-chip">
-                <span class="dot ${st.dot}"></span>
-                <span>${st.label}</span>
+
+              <div class="bot-workspace-box">
+                <div class="bot-path-row">
+                  <span class="bot-path" title="${escapeHtml(bot.workspaceDir)}">${escapeHtml(
+                    bot.workspaceDir
+                  )}</span>
+                </div>
+                <div class="bot-flags">${flagsHtml.join("")}</div>
               </div>
+
+              <div class="bot-metrics-row">
+                <button
+                  type="button"
+                  class="bot-metric-cell metric-group"
+                  data-action="conv-group"
+                  data-id="${escapeHtml(bot.id)}"
+                  title="打开会话弹窗（筛选群聊）"
+                >
+                  <span class="metric-label">${ICONS.group} 群聊</span>
+                  <span class="metric-value">${logSummary.distinctGroups} <span class="metric-sub">(${
+                    logSummary.groupCount
+                  }条)</span></span>
+                </button>
+                <button
+                  type="button"
+                  class="bot-metric-cell metric-person"
+                  data-action="conv-single"
+                  data-id="${escapeHtml(bot.id)}"
+                  title="打开会话弹窗（筛选单聊）"
+                >
+                  <span class="metric-label">${ICONS.person} 单聊 / 人</span>
+                  <span class="metric-value">${logSummary.distinctUsers} <span class="metric-sub">(${
+                    logSummary.singleCount
+                  }条)</span></span>
+                </button>
+                <div class="bot-metric-cell" title="当前运行中 / 排队任务数，空闲超时 ${
+                  bot.sessionIdleMinutes
+                } 分钟">
+                  <span class="metric-label">任务 / 活跃</span>
+                  <span class="metric-value">${bot.runtimeStatus?.activeTasks ?? 0}/${
+                    bot.runtimeStatus?.queuedTasks ?? 0
+                  } <span class="metric-sub">${escapeHtml(
+                    formatRelativeTime(logSummary.lastActiveAt)
+                  )}</span></span>
+                </div>
+              </div>
+
+              ${errorHtml}
             </div>
 
-            <div class="bot-info-block">
-              <div class="bot-path" title="${escapeHtml(bot.workspaceDir)}">${escapeHtml(bot.workspaceDir)}</div>
-              <div class="bot-stats">
-                <span>${escapeHtml(workspaceSummary)}</span>
-              </div>
-              <div class="bot-stats">
-                <span>运行中: <strong>${bot.runtimeStatus?.activeTasks ?? 0}</strong></span>
-                <span>排队: <strong>${bot.runtimeStatus?.queuedTasks ?? 0}</strong></span>
-                <span>空闲超时: ${bot.sessionIdleMinutes}m</span>
-              </div>
-            </div>
+            <!-- Bottom Card Menu Entry Bar -->
+            <nav class="bot-card-menu" aria-label="${escapeHtml(bot.name)} 快捷菜单">
+              <div class="card-menu-primary">
+                <button
+                  type="button"
+                  class="card-menu-item ${isConvOpen ? "is-active" : ""}"
+                  data-action="conv"
+                  data-id="${escapeHtml(bot.id)}"
+                  title="打开该机器人的聊天会话记录弹窗"
+                >
+                  ${ICONS.chat}
+                  <span>会话记录</span>
+                  <span class="menu-count">${logSummary.total}</span>
+                </button>
 
-            ${errorHtml}
+                <button
+                  type="button"
+                  class="card-menu-item"
+                  data-action="debug"
+                  data-id="${escapeHtml(bot.id)}"
+                  title="打开本地沙箱调试抽屉"
+                >
+                  ${ICONS.debug}
+                  <span>本地调试</span>
+                </button>
 
-            <div class="bot-card-actions">
-              <div class="bot-card-actions-left">
+                <button
+                  type="button"
+                  class="card-menu-item"
+                  data-action="edit"
+                  data-id="${escapeHtml(bot.id)}"
+                  title="编辑机器人与工作区配置"
+                >
+                  ${ICONS.config}
+                  <span>配置</span>
+                </button>
+              </div>
+
+              <div class="card-menu-secondary">
                 ${
                   isRunning
-                    ? `<button class="btn btn-secondary btn-sm" data-action="stop" data-id="${escapeHtml(bot.id)}">停止</button>`
-                    : `<button class="btn btn-primary btn-sm" data-action="start" data-id="${escapeHtml(bot.id)}">启动 IM</button>`
+                    ? `<button type="button" class="card-menu-item menu-power-stop" data-action="stop" data-id="${escapeHtml(
+                        bot.id
+                      )}" title="停止 IM 长连接">${ICONS.stop}<span>停止</span></button>`
+                    : `<button type="button" class="card-menu-item menu-power-start" data-action="start" data-id="${escapeHtml(
+                        bot.id
+                      )}" title="启动 IM 长连接">${ICONS.play}<span>启动</span></button>`
                 }
-                <button class="btn btn-ghost btn-sm" data-action="debug" data-id="${escapeHtml(bot.id)}">本地调试</button>
+
+                <button
+                  type="button"
+                  class="card-menu-item ${isPopoverOpen ? "is-active" : ""}"
+                  data-action="toggle-menu"
+                  data-id="${escapeHtml(bot.id)}"
+                  aria-expanded="${isPopoverOpen ? "true" : "false"}"
+                  aria-label="更多菜单"
+                  title="更多菜单入口"
+                >
+                  ${ICONS.more}
+                </button>
+
+                <div class="card-popover-menu ${isPopoverOpen ? "" : "hidden"}" data-popover-for="${escapeHtml(
+                  bot.id
+                )}">
+                  <div class="popover-section-label">会话记录直达</div>
+                  <button type="button" class="popover-item" data-action="conv-group" data-id="${escapeHtml(
+                    bot.id
+                  )}">
+                    <span class="popover-item-left">${ICONS.group} 群聊会话</span>
+                    <span class="menu-count">${logSummary.distinctGroups}</span>
+                  </button>
+                  <button type="button" class="popover-item" data-action="conv-single" data-id="${escapeHtml(
+                    bot.id
+                  )}">
+                    <span class="popover-item-left">${ICONS.person} 单聊会话</span>
+                    <span class="menu-count">${logSummary.distinctUsers}</span>
+                  </button>
+                  <button type="button" class="popover-item" data-action="conv-debug" data-id="${escapeHtml(
+                    bot.id
+                  )}">
+                    <span class="popover-item-left">${ICONS.debug} 本地调试记录</span>
+                    <span class="menu-count">${logSummary.debugCount}</span>
+                  </button>
+                  <div class="popover-divider"></div>
+                  <div class="popover-section-label">工作区管理</div>
+                  <button type="button" class="popover-item" data-action="copy-path" data-id="${escapeHtml(
+                    bot.id
+                  )}">
+                    <span class="popover-item-left">${ICONS.copy} 复制工作区路径</span>
+                  </button>
+                  <button type="button" class="popover-item" data-action="edit" data-id="${escapeHtml(
+                    bot.id
+                  )}">
+                    <span class="popover-item-left">${ICONS.config} 编辑配置</span>
+                  </button>
+                  <div class="popover-divider"></div>
+                  <button type="button" class="popover-item popover-item-danger" data-action="delete" data-id="${escapeHtml(
+                    bot.id
+                  )}">
+                    <span class="popover-item-left">${ICONS.trash} 删除机器人</span>
+                  </button>
+                </div>
               </div>
-              <div class="bot-card-actions-right">
-                <button class="btn btn-ghost btn-sm" data-action="edit" data-id="${escapeHtml(bot.id)}">编辑</button>
-                <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-id="${escapeHtml(bot.id)}">删除</button>
-              </div>
-            </div>
+            </nav>
           </article>
         `;
       })
       .join("");
   }
 
-  function renderLogBotFilter() {
-    const prev = els.logBotFilter.value;
-    els.logBotFilter.innerHTML =
-      `<option value="">全部机器人</option>` +
-      state.bots
-        .map(
-          (b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)} (${escapeHtml(b.platform)})</option>`
-        )
-        .join("");
-    if (prev && state.bots.some((b) => b.id === prev)) {
-      els.logBotFilter.value = prev;
+  // ---- Bot Conversations Chat Modal ----
+
+  function getActiveConvBot() {
+    return state.bots.find((b) => b.id === state.conv.botId) || null;
+  }
+
+  function openConversationModal(bot, initialChatType = "") {
+    state.openPopoverBotId = null;
+    state.conv.botId = bot.id;
+    state.conv.chatType = initialChatType;
+    state.conv.keyword = "";
+    state.conv.expandedPeerKeys = new Set();
+    state.conv.selectedPeerKey = null;
+    state.conv.selectedSessionId = null;
+    state.conv.messages = [];
+
+    els.convBotEmblem.textContent = initialsFor(bot.name);
+    els.convModalTitle.textContent = `${bot.name} · 会话记录`;
+    els.convBotPlatformBadge.textContent = `${bot.platformDisplayName || bot.platform} · ${bot.platform}`;
+    els.convModalMeta.textContent = `${profileLabel(bot.permissionProfile)} · ${bot.workspaceDir}`;
+    els.convSearchInput.value = "";
+
+    updateConvTypeTabsUI();
+    els.convModalBackdrop.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    state.botsFingerprint = "";
+    renderBots();
+
+    void loadConversationTree({ autoSelectLatest: true });
+  }
+
+  function closeConversationModal() {
+    state.conv.botId = null;
+    els.convModalBackdrop.classList.add("hidden");
+    document.body.style.overflow = "";
+    state.botsFingerprint = "";
+    renderBots();
+  }
+
+  function updateConvTypeTabsUI() {
+    els.convTypeTabs.querySelectorAll(".conv-type-tab").forEach((btn) => {
+      btn.classList.toggle("active", (btn.dataset.chatType || "") === state.conv.chatType);
+    });
+  }
+
+  async function loadConversationTree({ autoSelectLatest = false } = {}) {
+    const botId = state.conv.botId;
+    if (!botId) return;
+
+    const qs = new URLSearchParams();
+    if (state.conv.chatType) qs.set("chatType", state.conv.chatType);
+    if (state.conv.keyword.trim()) qs.set("q", state.conv.keyword.trim());
+
+    try {
+      const tree = await apiJson(
+        `/api/bots/${encodeURIComponent(botId)}/conversations${qs.toString() ? `?${qs.toString()}` : ""}`
+      );
+      if (state.conv.botId !== botId) return; // modal switched or closed
+
+      state.conv.tree = tree || {
+        counts: { all: 0, group: 0, single: 0, debug: 0 },
+        conversations: [],
+      };
+
+      const counts = state.conv.tree.counts || { all: 0, group: 0, single: 0, debug: 0 };
+      els.convCountAll.textContent = String(counts.all ?? 0);
+      els.convCountGroup.textContent = String(counts.group ?? 0);
+      els.convCountSingle.textContent = String(counts.single ?? 0);
+      els.convCountDebug.textContent = String(counts.debug ?? 0);
+
+      const peers = state.conv.tree.conversations || [];
+      const currentPeer = peers.find((p) => p.key === state.conv.selectedPeerKey);
+      const currentSessionExists =
+        currentPeer &&
+        currentPeer.sessions.some((s) => s.sessionId === state.conv.selectedSessionId);
+
+      if (autoSelectLatest || !currentSessionExists) {
+        if (peers.length > 0 && peers[0].sessions.length > 0) {
+          const firstPeer = peers[0];
+          const latestSession = firstPeer.sessions[0];
+          state.conv.expandedPeerKeys.add(firstPeer.key);
+          state.conv.selectedPeerKey = firstPeer.key;
+          state.conv.selectedSessionId = latestSession.sessionId;
+          renderConvTree();
+          await loadSelectedSessionMessages(true);
+        } else {
+          state.conv.selectedPeerKey = null;
+          state.conv.selectedSessionId = null;
+          state.conv.messages = [];
+          renderConvTree();
+          renderConvChatPane();
+        }
+      } else {
+        renderConvTree();
+        await loadSelectedSessionMessages(false);
+      }
+    } catch (err) {
+      showToast(`加载会话树失败：${err.message}`);
     }
   }
 
-  async function loadLogs() {
-    const botId = els.logBotFilter.value;
-    const qs = new URLSearchParams({ limit: "60" });
-    if (botId) qs.set("botConfigId", botId);
-    const res = await apiJson(`/api/logs?${qs.toString()}`);
-    state.logs = res.logs || [];
-    renderLogs();
-  }
+  async function loadSelectedSessionMessages(scrollToBottom = true) {
+    const botId = state.conv.botId;
+    const peer = (state.conv.tree.conversations || []).find(
+      (p) => p.key === state.conv.selectedPeerKey
+    );
+    const sessionId = state.conv.selectedSessionId;
 
-  function renderLogs() {
-    if (state.logs.length === 0) {
-      els.logsContainer.innerHTML = `<p class="hint-text">暂无运行日志。</p>`;
+    if (!botId || !peer || !sessionId) {
+      state.conv.messages = [];
+      renderConvChatPane();
       return;
     }
 
-    const botNameMap = new Map(state.bots.map((b) => [b.id, b.name]));
+    const qs = new URLSearchParams({
+      chatType: peer.chatType,
+      chatId: peer.chatId,
+      sessionId,
+    });
 
-    els.logsContainer.innerHTML = state.logs
-      .map((log, idx) => {
-        const botName = botNameMap.get(log.botConfigId) || log.botConfigId;
-        const statusBadge =
-          log.status === "ok"
-            ? `<span class="badge badge-ok">ok</span>`
-            : log.status === "reset"
-            ? `<span class="badge badge-readonly">reset</span>`
-            : `<span class="badge badge-workspace_rw">error</span>`;
-        const sourceLabel = log.source === "debug" ? "调试" : "IM";
-        const tools = (log.toolsUsed || []).join(", ") || "无";
+    try {
+      const res = await apiJson(
+        `/api/bots/${encodeURIComponent(botId)}/conversations/messages?${qs.toString()}`
+      );
+      if (state.conv.botId !== botId || state.conv.selectedSessionId !== sessionId) return;
+      state.conv.messages = res.messages || [];
+      renderConvChatPane(scrollToBottom);
+    } catch (err) {
+      showToast(`加载会话内容失败：${err.message}`);
+    }
+  }
+
+  function renderPeerAvatar(peer) {
+    if (peer.chatType === "group") {
+      return `<div class="peer-avatar peer-avatar-group">${ICONS.group}</div>`;
+    }
+    if (peer.chatType === "debug") {
+      return `<div class="peer-avatar peer-avatar-debug">${ICONS.debug}</div>`;
+    }
+    return `<div class="peer-avatar peer-avatar-single">${escapeHtml(initialsFor(peer.displayName))}</div>`;
+  }
+
+  function renderPeerTypeLabel(chatType) {
+    if (chatType === "group") return `<span class="peer-type-mini peer-type-group">群聊</span>`;
+    if (chatType === "debug") return `<span class="peer-type-mini peer-type-debug">调试</span>`;
+    return `<span class="peer-type-mini peer-type-single">单聊</span>`;
+  }
+
+  function renderConvTree() {
+    const peers = state.conv.tree.conversations || [];
+    if (peers.length === 0) {
+      const emptyMsg = state.conv.keyword.trim()
+        ? "没有匹配的人、群或聊天内容"
+        : "该机器人暂无对应类型的聊天记录";
+      els.convTree.innerHTML = `<div class="tree-empty">${escapeHtml(emptyMsg)}</div>`;
+      return;
+    }
+
+    els.convTree.innerHTML = peers
+      .map((peer) => {
+        const isExpanded = state.conv.expandedPeerKeys.has(peer.key);
+        const sessionCount = peer.sessions.length;
+        const subMeta =
+          peer.chatType === "group" && peer.participants.length > 0
+            ? `${peer.participants.length} 人 · ${sessionCount} 个会话`
+            : `${sessionCount} 个会话 · ${peer.turnCount} 轮`;
+
+        const sessionsHtml = isExpanded
+          ? `
+            <div class="tree-session-list">
+              ${peer.sessions
+                .map((s, idx) => {
+                  const isActive =
+                    state.conv.selectedPeerKey === peer.key &&
+                    state.conv.selectedSessionId === s.sessionId;
+                  const genLabel =
+                    typeof s.generation === "number"
+                      ? `会话 #${s.generation}`
+                      : `会话 ${peer.sessions.length - idx}`;
+                  return `
+                    <button
+                      type="button"
+                      class="tree-session-item ${isActive ? "active" : ""}"
+                      data-peer-key="${escapeHtml(peer.key)}"
+                      data-session-id="${escapeHtml(s.sessionId)}"
+                    >
+                      <div class="session-item-top">
+                        <span class="session-gen-tag">${escapeHtml(genLabel)}</span>
+                        <span class="session-item-meta">${s.turnCount} 轮 · ${escapeHtml(
+                          formatRelativeTime(s.lastAt)
+                        )}</span>
+                      </div>
+                      <div class="session-item-title" title="${escapeHtml(s.title)}">${escapeHtml(
+                        s.title
+                      )}</div>
+                    </button>
+                  `;
+                })
+                .join("")}
+            </div>
+          `
+          : "";
 
         return `
-          <div class="log-item" data-log-idx="${idx}">
-            <div class="log-summary" data-toggle-log="${idx}">
-              <span>${escapeHtml(formatTime(log.createdAt))}</span>
-              <span>${sourceLabel} · ${escapeHtml(log.platform)}</span>
-              <span>${escapeHtml(botName)}</span>
-              <span class="log-prompt-preview">${escapeHtml(log.prompt)}</span>
-              <span>${log.durationMs ?? 0}ms</span>
-              <span>${statusBadge}</span>
-            </div>
-            <div class="log-detail hidden" id="logDetail_${idx}">
-              <div><strong>Session:</strong> <code>${escapeHtml(log.sessionId)}</code> · <strong>Chat:</strong> <code>${escapeHtml(log.chatId)}</code> (${escapeHtml(log.chatType)}) · <strong>工具:</strong> <code>${escapeHtml(tools)}</code></div>
-              <div><strong>Prompt:</strong><pre>${escapeHtml(log.prompt)}</pre></div>
-              ${
-                log.error
-                  ? `<div><strong>Error:</strong><pre>${escapeHtml(log.error)}</pre></div>`
-                  : `<div><strong>Reply:</strong><pre>${escapeHtml(log.reply)}</pre></div>`
-              }
-            </div>
+          <div class="tree-peer-group">
+            <button
+              type="button"
+              class="tree-peer-row ${isExpanded ? "is-expanded" : ""}"
+              data-toggle-peer="${escapeHtml(peer.key)}"
+              aria-expanded="${isExpanded ? "true" : "false"}"
+            >
+              ${ICONS.chevron}
+              ${renderPeerAvatar(peer)}
+              <div class="tree-peer-info">
+                <div class="tree-peer-top">
+                  <span class="tree-peer-name" title="${escapeHtml(peer.displayName)}">${escapeHtml(
+                    peer.displayName
+                  )}</span>
+                  <span class="tree-peer-time">${escapeHtml(formatRelativeTime(peer.lastAt))}</span>
+                </div>
+                <div class="tree-peer-sub">
+                  ${renderPeerTypeLabel(peer.chatType)}
+                  <span>${escapeHtml(subMeta)}</span>
+                </div>
+              </div>
+            </button>
+            ${sessionsHtml}
           </div>
         `;
       })
       .join("");
   }
 
-  // ---- Modal & Platform Form ----
+  function renderConvChatPane(scrollToBottom = false) {
+    const bot = getActiveConvBot();
+    const peer = (state.conv.tree.conversations || []).find(
+      (p) => p.key === state.conv.selectedPeerKey
+    );
+    const session = peer?.sessions.find((s) => s.sessionId === state.conv.selectedSessionId);
+
+    if (!peer || !session) {
+      els.convChatHeader.classList.add("hidden");
+      els.convChatHeader.innerHTML = "";
+      els.convChatMessages.innerHTML = `
+        <div class="conv-chat-empty">
+          <div class="conv-chat-empty-icon">${ICONS.chat}</div>
+          <div>选择左侧的联系人、群聊或本地调试会话，即可在此查看完整对话记录。</div>
+        </div>
+      `;
+      return;
+    }
+
+    const messages = state.conv.messages || [];
+    const qaTurns = messages.filter((m) => m.status !== "reset");
+    const avgMs =
+      qaTurns.length > 0
+        ? Math.round(qaTurns.reduce((sum, m) => sum + (m.durationMs || 0), 0) / qaTurns.length)
+        : 0;
+    const genLabel =
+      typeof session.generation === "number" ? `会话 #${session.generation}` : "会话";
+
+    els.convChatHeader.innerHTML = `
+      <div class="chat-header-left">
+        ${renderPeerAvatar(peer)}
+        <div>
+          <div class="chat-header-title">${escapeHtml(peer.displayName)}</div>
+          <div class="chat-header-sub">
+            ${renderPeerTypeLabel(peer.chatType)}
+            <span>${escapeHtml(genLabel)}</span>
+            <span>·</span>
+            <span title="Session ID">${escapeHtml(session.sessionId)}</span>
+          </div>
+        </div>
+      </div>
+      <div class="chat-header-stats">
+        <span class="chat-stat-pill">${qaTurns.length} 轮对话</span>
+        ${qaTurns.length > 0 ? `<span class="chat-stat-pill">均耗时 ${formatDuration(avgMs)}</span>` : ""}
+      </div>
+    `;
+    els.convChatHeader.classList.remove("hidden");
+
+    if (messages.length === 0) {
+      els.convChatMessages.innerHTML = `
+        <div class="conv-chat-empty">
+          <div class="conv-chat-empty-icon">${ICONS.chat}</div>
+          <div>该会话暂无对话消息。</div>
+        </div>
+      `;
+      return;
+    }
+
+    const botName = bot?.name || "机器人";
+    const threadHtml = messages
+      .map((entry, idx) => {
+        if (entry.status === "reset") {
+          const resetActor = entry.userId ? ` (${escapeHtml(entry.userId)})` : "";
+          return `
+            <div class="chat-sys-divider">
+              <span class="chat-sys-pill">通过 /new 开启新会话${resetActor} · ${escapeHtml(
+                formatTime(entry.createdAt)
+              )}</span>
+            </div>
+          `;
+        }
+
+        const speaker = entry.userId || peer.displayName;
+        const userAvatarClass =
+          entry.chatType === "group"
+            ? "im-avatar-group-user"
+            : entry.chatType === "debug"
+            ? "im-avatar-debug"
+            : "im-avatar-user";
+        const userAvatarContent =
+          entry.chatType === "debug" ? ICONS.debug : escapeHtml(initialsFor(speaker));
+        const speakerLabel =
+          entry.chatType === "group"
+            ? `@${speaker}`
+            : entry.chatType === "debug"
+            ? "本地调试"
+            : speaker;
+
+        const tools = summarizeTools(entry.toolsUsed);
+        const toolsHtml =
+          tools.length > 0
+            ? `<div class="im-bubble-tools">${tools
+                .map((t) => `<span class="im-tool-pill">${ICONS.tool} ${escapeHtml(t)}</span>`)
+                .join("")}</div>`
+            : "";
+
+        const isError = entry.status === "error";
+        const botBubbleContent = isError
+          ? `<div><strong>执行出错</strong></div><div style="margin-top:4px;white-space:pre-wrap;">${escapeHtml(
+              entry.error || "处理失败"
+            )}</div>`
+          : `${toolsHtml}<div class="md-body">${renderMarkdown(entry.reply || "（无回复内容）")}</div>`;
+
+        return `
+          <div class="im-turn">
+            <!-- Right: User Prompt -->
+            <div class="im-row im-row-user">
+              <div class="im-avatar ${userAvatarClass}">${userAvatarContent}</div>
+              <div class="im-col">
+                <div class="im-meta-line">
+                  <span class="im-time">${escapeHtml(formatTimeWithSeconds(entry.createdAt))}</span>
+                  <span class="im-speaker-name">${escapeHtml(speakerLabel)}</span>
+                </div>
+                <div class="im-bubble im-bubble-user">${escapeHtml(entry.prompt)}</div>
+              </div>
+            </div>
+
+            <!-- Left: Bot Reply -->
+            <div class="im-row im-row-bot">
+              <div class="im-avatar im-avatar-bot">π</div>
+              <div class="im-col">
+                <div class="im-meta-line">
+                  <span class="im-speaker-name">${escapeHtml(botName)}</span>
+                  <span class="im-time">${escapeHtml(formatDuration(entry.durationMs))}</span>
+                </div>
+                <div class="im-bubble ${isError ? "im-bubble-error" : "im-bubble-bot"}">
+                  ${botBubbleContent}
+                  <div class="im-bubble-footer">
+                    <span>${isError ? "error" : "ok"} · ${escapeHtml(
+                      formatDuration(entry.durationMs)
+                    )}</span>
+                    <button
+                      type="button"
+                      class="im-copy-btn"
+                      data-copy-msg-idx="${idx}"
+                      data-copy-msg-kind="${isError ? "error" : "reply"}"
+                    >复制${isError ? "报错" : "回复"}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    els.convChatMessages.innerHTML = `<div class="conv-chat-thread">${threadHtml}</div>`;
+    if (scrollToBottom) {
+      els.convChatMessages.scrollTop = els.convChatMessages.scrollHeight;
+    }
+  }
+
+  // ---- Bot Config Modal & Platform Form ----
 
   function getSelectedChannel() {
     const platform = els.botPlatform.value;
@@ -351,7 +1198,8 @@
     els.qrPlaceholder.classList.remove("hidden");
     els.qrImageWrap.classList.add("hidden");
     els.qrImage.src = "";
-    els.qrStatusText.textContent = "扫码成功后将自动填充下方凭证；如果网络受限，可随时切换「手动填写」。";
+    els.qrStatusText.textContent =
+      "扫码成功后将自动填充下方凭证；如果网络受限，可随时切换「手动填写」。";
   }
 
   function setCredTab(tab) {
@@ -418,6 +1266,7 @@
   }
 
   function openBotModal(bot) {
+    state.openPopoverBotId = null;
     resetQrUi();
     els.botFormError.classList.add("hidden");
     els.workspaceInspectBox.classList.add("hidden");
@@ -469,10 +1318,13 @@
 
     els.qrStatusText.textContent = "正在生成二维码...";
     try {
-      const res = await apiJson(`/api/channels/${encodeURIComponent(channel.platform)}/qr/generate`, {
-        method: "POST",
-        body: "{}",
-      });
+      const res = await apiJson(
+        `/api/channels/${encodeURIComponent(channel.platform)}/qr/generate`,
+        {
+          method: "POST",
+          body: "{}",
+        }
+      );
       state.qrScode = res.scode;
       els.qrImage.src = res.qrDataUrl;
       els.qrAuthLink.href = res.authUrl;
@@ -484,7 +1336,9 @@
         if (!state.qrScode) return;
         try {
           const poll = await apiJson(
-            `/api/channels/${encodeURIComponent(channel.platform)}/qr/status?scode=${encodeURIComponent(state.qrScode)}`
+            `/api/channels/${encodeURIComponent(
+              channel.platform
+            )}/qr/status?scode=${encodeURIComponent(state.qrScode)}`
           );
           if (poll.message) {
             els.qrStatusText.textContent = poll.message;
@@ -526,13 +1380,15 @@
       });
       els.workspaceInspectBox.classList.remove("hidden");
       if (!res.exists || !res.isDirectory) {
-        els.workspaceInspectBox.innerHTML = `<div style="color: var(--danger);">路径不存在或不是目录：<code>${escapeHtml(res.resolvedPath || dirPath)}</code></div>`;
+        els.workspaceInspectBox.innerHTML = `<div style="color: var(--danger);">路径不存在或不是目录：<code>${escapeHtml(
+          res.resolvedPath || dirPath
+        )}</code></div>`;
         return;
       }
       const tags = [
-        res.hasAgentsMd ? "✅ AGENTS.md" : "⚠️ 无 AGENTS.md",
-        res.hasClaudeMd ? "✅ CLAUDE.md" : "无 CLAUDE.md",
-        res.isGitRepo ? "✅ Git 仓库" : "非 Git 仓库",
+        res.hasAgentsMd ? "✓ AGENTS.md" : "无 AGENTS.md",
+        res.hasClaudeMd ? "✓ CLAUDE.md" : "无 CLAUDE.md",
+        res.isGitRepo ? "✓ Git 仓库" : "非 Git 仓库",
         `Markdown 文件：${res.markdownFileCount}`,
         res.scripts.length ? `scripts/：${res.scripts.join(", ")}` : "scripts/：无可用脚本",
       ];
@@ -542,7 +1398,9 @@
       `;
     } catch (err) {
       els.workspaceInspectBox.classList.remove("hidden");
-      els.workspaceInspectBox.innerHTML = `<div style="color: var(--danger);">${escapeHtml(err.message)}</div>`;
+      els.workspaceInspectBox.innerHTML = `<div style="color: var(--danger);">${escapeHtml(
+        err.message
+      )}</div>`;
     }
   }
 
@@ -581,11 +1439,15 @@
     els.btnSaveBot.disabled = true;
     try {
       if (editId) {
-        await apiJson(`/api/bots/${encodeURIComponent(editId)}`, {
+        const res = await apiJson(`/api/bots/${encodeURIComponent(editId)}`, {
           method: "PUT",
           body: JSON.stringify(payload),
         });
-        showToast("已更新机器人配置");
+        showToast(
+          res.rotatedSessions > 0
+            ? `已更新配置（工作目录变更，已自动切换 ${res.rotatedSessions} 个新会话）`
+            : "已更新机器人配置"
+        );
       } else {
         await apiJson("/api/bots", {
           method: "POST",
@@ -594,7 +1456,7 @@
         showToast("已创建项目机器人");
       }
       closeBotModal();
-      await loadBots();
+      await loadBots(true);
     } catch (err) {
       els.botFormError.textContent = err.message;
       els.botFormError.classList.remove("hidden");
@@ -615,7 +1477,7 @@
   function renderDebugMessages(botId) {
     const history = getDebugHistory(botId);
     if (history.length === 0) {
-      els.debugMessages.innerHTML = `<div class="chat-msg chat-msg-system">发送一条消息开始本地调试（不会触发真实 IM，直接测试绑定工作区与权限守卫）</div>`;
+      els.debugMessages.innerHTML = `<div class="chat-msg chat-msg-system">发送一条消息开始本地调试（不触发真实 IM，直接测试工作区与权限守卫）</div>`;
       return;
     }
 
@@ -636,16 +1498,16 @@
                 .map(
                   (t) =>
                     `<span class="tool-chip ${t.isError ? "tool-error" : ""}">${
-                      t.done ? (t.isError ? "✕" : "✓") : "⏳"
+                      t.done ? (t.isError ? "✕" : "✓") : "…"
                     } ${escapeHtml(t.name)}</span>`
                 )
                 .join("")}</div>`
             : "";
-        const metaHtml = item.meta
-          ? `<div class="chat-meta">${escapeHtml(item.meta)}</div>`
-          : "";
+        const metaHtml = item.meta ? `<div class="chat-meta">${escapeHtml(item.meta)}</div>` : "";
         const contentText = item.text || item.status || "思考中...";
-        return `<div class="chat-msg chat-msg-assistant">${toolsHtml}<div>${escapeHtml(contentText)}</div>${metaHtml}</div>`;
+        return `<div class="chat-msg chat-msg-assistant">${toolsHtml}<div>${escapeHtml(
+          contentText
+        )}</div>${metaHtml}</div>`;
       })
       .join("");
 
@@ -653,6 +1515,7 @@
   }
 
   function openDebugDrawer(bot) {
+    state.openPopoverBotId = null;
     state.activeDebugBotId = bot.id;
     els.debugBotTitle.textContent = `本地调试 · ${bot.name}`;
     els.debugBotMeta.textContent = `${bot.permissionProfile} · ${bot.workspaceDir}`;
@@ -685,7 +1548,7 @@
         text: `已开启新会话（${res.sessionId}）`,
       });
       renderDebugMessages(botId);
-      void loadLogs();
+      void loadBots(true);
       showToast("已重置调试会话");
     } catch (err) {
       showToast(`重置失败：${err.message}`);
@@ -773,7 +1636,8 @@
           assistantMsg.text = payload.reply || assistantMsg.text || "(无文本输出)";
           const parts = [];
           if (payload.sessionId) parts.push(`session: ${payload.sessionId}`);
-          if (typeof payload.durationMs === "number") parts.push(`${payload.durationMs}ms`);
+          if (typeof payload.durationMs === "number")
+            parts.push(formatDuration(payload.durationMs));
           assistantMsg.meta = parts.join(" · ");
         } else if (eventType === "error") {
           assistantMsg.role = "error";
@@ -807,24 +1671,215 @@
       state.debugStreaming = false;
       state.debugAbortController = null;
       els.btnDebugSend.disabled = false;
-      void loadLogs();
-      void loadBots();
+      void loadBots(true);
     }
   }
 
   // ---- Event Wiring ----
 
+  els.healthDataDirPill.addEventListener("click", () => {
+    if (state.health?.dataDir) {
+      void copyToClipboard(state.health.dataDir, "已复制数据目录路径");
+    }
+  });
+
   els.btnAddBot.addEventListener("click", () => openBotModal(null));
   els.btnEmptyAddBot.addEventListener("click", () => openBotModal(null));
   els.btnRefreshBots.addEventListener("click", () => {
     void loadHealthAndChannels();
-    void loadBots();
+    void loadBots(true);
+    showToast("状态已刷新");
   });
-  els.btnRefreshLogs.addEventListener("click", () => void loadLogs());
-  els.logBotFilter.addEventListener("change", () => void loadLogs());
 
+  // Bot Cards Menu Events
+  els.botGrid.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    e.stopPropagation();
+
+    const action = btn.dataset.action;
+    const id = btn.dataset.id;
+    const bot = state.bots.find((b) => b.id === id);
+    if (!bot) return;
+
+    if (action === "toggle-menu") {
+      state.openPopoverBotId = state.openPopoverBotId === id ? null : id;
+      state.botsFingerprint = "";
+      renderBots();
+      return;
+    }
+
+    if (action === "conv") {
+      openConversationModal(bot, "");
+    } else if (action === "conv-group") {
+      openConversationModal(bot, "group");
+    } else if (action === "conv-single") {
+      openConversationModal(bot, "single");
+    } else if (action === "conv-debug") {
+      openConversationModal(bot, "debug");
+    } else if (action === "copy-path") {
+      state.openPopoverBotId = null;
+      state.botsFingerprint = "";
+      renderBots();
+      void copyToClipboard(bot.workspaceDir, "已复制工作区路径");
+    } else if (action === "edit") {
+      openBotModal(bot);
+      state.botsFingerprint = "";
+      renderBots();
+    } else if (action === "debug") {
+      openDebugDrawer(bot);
+      state.botsFingerprint = "";
+      renderBots();
+    } else if (action === "start") {
+      btn.disabled = true;
+      try {
+        await apiJson(`/api/bots/${encodeURIComponent(id)}/start`, { method: "POST" });
+        showToast(`已启动 ${bot.name}`);
+      } catch (err) {
+        showToast(`启动失败：${err.message}`);
+      } finally {
+        await loadBots(true);
+      }
+    } else if (action === "stop") {
+      btn.disabled = true;
+      try {
+        await apiJson(`/api/bots/${encodeURIComponent(id)}/stop`, { method: "POST" });
+        showToast(`已停止 ${bot.name}`);
+      } catch (err) {
+        showToast(`停止失败：${err.message}`);
+      } finally {
+        await loadBots(true);
+      }
+    } else if (action === "delete") {
+      state.openPopoverBotId = null;
+      state.botsFingerprint = "";
+      renderBots();
+      if (!confirm(`确定删除机器人「${bot.name}」吗？（不会删除本地项目目录）`)) {
+        return;
+      }
+      try {
+        await apiJson(`/api/bots/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (state.conv.botId === id) {
+          closeConversationModal();
+        }
+        showToast(`已删除 ${bot.name}`);
+        await loadBots(true);
+      } catch (err) {
+        showToast(`删除失败：${err.message}`);
+      }
+    }
+  });
+
+  // Conversation Modal Events
+  els.btnCloseConvModal.addEventListener("click", closeConversationModal);
+  els.convModalBackdrop.addEventListener("click", (e) => {
+    if (e.target === els.convModalBackdrop) closeConversationModal();
+  });
+  els.btnRefreshConv.addEventListener("click", () => {
+    void loadConversationTree({ autoSelectLatest: false });
+    void loadBots(false);
+    showToast("会话记录已刷新");
+  });
+
+  els.convTypeTabs.addEventListener("click", (e) => {
+    const tab = e.target.closest(".conv-type-tab");
+    if (!tab) return;
+    state.conv.chatType = tab.dataset.chatType || "";
+    updateConvTypeTabsUI();
+    void loadConversationTree({ autoSelectLatest: true });
+  });
+
+  let convSearchTimer = null;
+  els.convSearchInput.addEventListener("input", () => {
+    clearTimeout(convSearchTimer);
+    convSearchTimer = setTimeout(() => {
+      state.conv.keyword = els.convSearchInput.value;
+      void loadConversationTree({ autoSelectLatest: true });
+    }, 220);
+  });
+
+  els.convTree.addEventListener("click", (e) => {
+    const sessionBtn = e.target.closest(".tree-session-item");
+    if (sessionBtn) {
+      const peerKey = sessionBtn.dataset.peerKey;
+      const sessionId = sessionBtn.dataset.sessionId;
+      if (
+        state.conv.selectedPeerKey === peerKey &&
+        state.conv.selectedSessionId === sessionId
+      ) {
+        return;
+      }
+      state.conv.selectedPeerKey = peerKey;
+      state.conv.selectedSessionId = sessionId;
+      renderConvTree();
+      void loadSelectedSessionMessages(true);
+      return;
+    }
+
+    const peerBtn = e.target.closest("[data-toggle-peer]");
+    if (!peerBtn) return;
+    const peerKey = peerBtn.dataset.togglePeer;
+    const isExpanded = state.conv.expandedPeerKeys.has(peerKey);
+
+    if (isExpanded) {
+      state.conv.expandedPeerKeys.delete(peerKey);
+      renderConvTree();
+    } else {
+      state.conv.expandedPeerKeys.add(peerKey);
+      const peer = (state.conv.tree.conversations || []).find((p) => p.key === peerKey);
+      if (peer && peer.sessions.length > 0 && state.conv.selectedPeerKey !== peerKey) {
+        state.conv.selectedPeerKey = peerKey;
+        state.conv.selectedSessionId = peer.sessions[0].sessionId;
+        renderConvTree();
+        void loadSelectedSessionMessages(true);
+      } else {
+        renderConvTree();
+      }
+    }
+  });
+
+  els.convChatMessages.addEventListener("click", (e) => {
+    const copyBtn = e.target.closest("[data-copy-msg-idx]");
+    if (!copyBtn) return;
+    const idx = Number(copyBtn.dataset.copyMsgIdx);
+    const kind = copyBtn.dataset.copyMsgKind;
+    const entry = state.conv.messages[idx];
+    if (!entry) return;
+    const text = kind === "error" ? entry.error || "" : entry.reply || "";
+    void copyToClipboard(text, kind === "error" ? "已复制错误信息" : "已复制回复内容");
+  });
+
+  // Close open card popover when clicking outside
+  document.addEventListener("click", (e) => {
+    if (state.openPopoverBotId && !e.target.closest(".card-menu-secondary")) {
+      state.openPopoverBotId = null;
+      state.botsFingerprint = "";
+      renderBots();
+    }
+  });
+
+  // Escape closes top-most overlay
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!els.debugDrawerBackdrop.classList.contains("hidden")) {
+      closeDebugDrawer();
+    } else if (!els.botModalBackdrop.classList.contains("hidden")) {
+      closeBotModal();
+    } else if (!els.convModalBackdrop.classList.contains("hidden")) {
+      closeConversationModal();
+    } else if (state.openPopoverBotId) {
+      state.openPopoverBotId = null;
+      state.botsFingerprint = "";
+      renderBots();
+    }
+  });
+
+  // Bot Config Modal Events
   els.btnCloseBotModal.addEventListener("click", closeBotModal);
   els.btnCancelBotModal.addEventListener("click", closeBotModal);
+  els.botModalBackdrop.addEventListener("click", (e) => {
+    if (e.target === els.botModalBackdrop) closeBotModal();
+  });
   els.botPlatform.addEventListener("change", () => {
     resetQrUi();
     const editBot = state.bots.find((b) => b.id === els.botEditId.value);
@@ -840,63 +1895,11 @@
   });
   els.botForm.addEventListener("submit", (e) => void handleSaveBot(e));
 
-  els.botGrid.addEventListener("click", async (e) => {
-    const btn = e.target.closest("button[data-action]");
-    if (!btn) return;
-    const action = btn.dataset.action;
-    const id = btn.dataset.id;
-    const bot = state.bots.find((b) => b.id === id);
-    if (!bot) return;
-
-    if (action === "edit") {
-      openBotModal(bot);
-    } else if (action === "debug") {
-      openDebugDrawer(bot);
-    } else if (action === "start") {
-      btn.disabled = true;
-      try {
-        await apiJson(`/api/bots/${encodeURIComponent(id)}/start`, { method: "POST" });
-        showToast(`已启动 ${bot.name}`);
-      } catch (err) {
-        showToast(`启动失败：${err.message}`);
-      } finally {
-        await loadBots();
-      }
-    } else if (action === "stop") {
-      btn.disabled = true;
-      try {
-        await apiJson(`/api/bots/${encodeURIComponent(id)}/stop`, { method: "POST" });
-        showToast(`已停止 ${bot.name}`);
-      } catch (err) {
-        showToast(`停止失败：${err.message}`);
-      } finally {
-        await loadBots();
-      }
-    } else if (action === "delete") {
-      if (!confirm(`确定删除机器人「${bot.name}」吗？（不会删除本地项目目录）`)) {
-        return;
-      }
-      try {
-        await apiJson(`/api/bots/${encodeURIComponent(id)}`, { method: "DELETE" });
-        showToast(`已删除 ${bot.name}`);
-        await loadBots();
-        await loadLogs();
-      } catch (err) {
-        showToast(`删除失败：${err.message}`);
-      }
-    }
-  });
-
-  els.logsContainer.addEventListener("click", (e) => {
-    const row = e.target.closest("[data-toggle-log]");
-    if (!row) return;
-    const detail = document.getElementById(`logDetail_${row.dataset.toggleLog}`);
-    if (detail) {
-      detail.classList.toggle("hidden");
-    }
-  });
-
+  // Debug Drawer Events
   els.btnCloseDebugDrawer.addEventListener("click", closeDebugDrawer);
+  els.debugDrawerBackdrop.addEventListener("click", (e) => {
+    if (e.target === els.debugDrawerBackdrop) closeDebugDrawer();
+  });
   els.btnDebugReset.addEventListener("click", () => void handleDebugReset());
   els.debugForm.addEventListener("submit", (e) => void handleDebugSubmit(e));
   els.debugInput.addEventListener("keydown", (e) => {
@@ -910,15 +1913,14 @@
   async function init() {
     try {
       await loadHealthAndChannels();
-      await loadBots();
-      await loadLogs();
+      await loadBots(true);
     } catch (err) {
       showToast(`初始化失败：${err.message}`);
     }
 
     setInterval(() => {
       if (!document.hidden) {
-        void loadBots().catch(() => {});
+        void loadBots(false).catch(() => {});
       }
     }, 5000);
   }

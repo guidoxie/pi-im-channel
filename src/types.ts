@@ -65,6 +65,105 @@ export interface RunLogEntry {
   createdAt: string;
 }
 
+export interface RunLogQueryOptions {
+  botConfigId?: string;
+  chatType?: RunLogChatType;
+  chatId?: string;
+  userId?: string;
+  status?: RunLogStatus;
+  keyword?: string;
+  limit?: number;
+}
+
+export interface RunLogGroupFacet {
+  chatId: string;
+  botConfigIds: string[];
+  count: number;
+  errorCount: number;
+  users: string[];
+  lastAt: string;
+  lastPrompt: string;
+}
+
+export interface RunLogUserFacet {
+  userId: string;
+  botConfigIds: string[];
+  count: number;
+  singleCount: number;
+  groupCount: number;
+  errorCount: number;
+  lastAt: string;
+  lastPrompt: string;
+}
+
+export interface RunLogDebugFacet {
+  chatId: string;
+  botConfigIds: string[];
+  count: number;
+  errorCount: number;
+  lastAt: string;
+  lastPrompt: string;
+}
+
+export interface RunLogFacets {
+  counts: {
+    all: number;
+    group: number;
+    single: number;
+    debug: number;
+    error: number;
+  };
+  groups: RunLogGroupFacet[];
+  users: RunLogUserFacet[];
+  debugChats: RunLogDebugFacet[];
+}
+
+export interface BotRunLogSummary {
+  total: number;
+  groupCount: number;
+  singleCount: number;
+  debugCount: number;
+  distinctGroups: number;
+  distinctUsers: number;
+  errorCount: number;
+  lastActiveAt?: string;
+}
+
+export interface ConversationSessionSummary {
+  sessionId: string;
+  generation?: number;
+  title: string;
+  turnCount: number;
+  errorCount: number;
+  hasReset: boolean;
+  startedAt: string;
+  lastAt: string;
+}
+
+export interface ConversationPeerSummary {
+  key: string;
+  chatType: RunLogChatType;
+  chatId: string;
+  displayName: string;
+  participants: string[];
+  turnCount: number;
+  errorCount: number;
+  lastAt: string;
+  lastPreview: string;
+  sessions: ConversationSessionSummary[];
+}
+
+export interface BotConversationsTree {
+  botConfigId: string;
+  counts: {
+    all: number;
+    group: number;
+    single: number;
+    debug: number;
+  };
+  conversations: ConversationPeerSummary[];
+}
+
 export interface PersistedSessionRecord {
   botConfigId: string;
   chatId: string;

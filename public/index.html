@@ -3,83 +3,191 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pi-im-channel 本地管理台</title>
+  <title>pi-im-channel · 本地工作区控制台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Status Bar -->
+    <!-- Top Studio Telemetry Bar -->
     <header class="topbar">
-      <div class="topbar-brand">
-        <div class="brand-logo">PI</div>
-        <div>
-          <h1 class="brand-title">pi-im-channel</h1>
-          <p class="brand-subtitle">双侧可插拔 IM ↔ 本地项目工作区 Agent 通道</p>
+      <div class="topbar-inner">
+        <div class="topbar-brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span class="brand-mark-glyph">π</span>
+            <span class="brand-mark-dot"></span>
+          </div>
+          <div class="brand-copy">
+            <div class="brand-title-row">
+              <h1 class="brand-title">pi-im-channel</h1>
+              <span class="brand-tag">LOCAL CONSOLE</span>
+            </div>
+            <p class="brand-subtitle">双侧可插拔 IM ↔ 本地项目工作区 Agent 通道</p>
+          </div>
         </div>
-      </div>
 
-      <div class="topbar-meta">
-        <div class="meta-pill" id="healthRunnerPill" title="Agent Runner 状态">
-          <span class="dot dot-muted" id="healthRunnerDot"></span>
-          <span id="healthRunnerText">检测 Runner 中...</span>
+        <div class="topbar-telemetry">
+          <div class="telemetry-chip" id="healthRunnerPill" title="Agent Runner 状态">
+            <span class="dot dot-muted" id="healthRunnerDot"></span>
+            <span class="telemetry-value" id="healthRunnerText">检测 Runner...</span>
+          </div>
+
+          <div class="telemetry-chip" id="healthQueuePill" title="全局任务并发与已注册平台">
+            <span class="telemetry-label">平台</span>
+            <span class="telemetry-value" id="healthChannelsText">-</span>
+          </div>
+
+          <button
+            type="button"
+            class="telemetry-chip telemetry-chip-path"
+            id="healthDataDirPill"
+            title="点击复制数据目录路径"
+          >
+            <span class="telemetry-label">DATA</span>
+            <code id="healthDataDirText">-</code>
+          </button>
+
+          <button type="button" class="btn btn-primary" id="btnAddBot">
+            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M8 3v10M3 8h10" stroke-linecap="round" />
+            </svg>
+            <span>绑定项目机器人</span>
+          </button>
         </div>
-        <div class="meta-pill" id="healthChannelsPill" title="已注册 IM 平台">
-          <span class="meta-label">平台</span>
-          <span id="healthChannelsText">-</span>
-        </div>
-        <div class="meta-pill meta-pill-path" id="healthDataDirPill" title="数据目录">
-          <span class="meta-label">数据目录</span>
-          <code id="healthDataDirText">-</code>
-        </div>
-        <button class="btn btn-primary" id="btnAddBot">+ 绑定项目机器人</button>
       </div>
     </header>
 
     <main class="main-content">
-      <!-- Bots Section -->
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>已绑定项目机器人</h2>
-            <p class="panel-desc">每个机器人绑定一个本地项目/工作区目录（由 AGENTS.md / CLAUDE.md 定义行为）</p>
+      <!-- Bots List Only -->
+      <section class="section-block" id="botsSection">
+        <div class="section-head">
+          <div class="section-head-left">
+            <div class="section-eyebrow">WORKSPACES &amp; BOTS</div>
+            <div class="section-title-row">
+              <h2>已绑定项目机器人</h2>
+              <span class="count-pill" id="botCountBadge">0</span>
+            </div>
+            <p class="section-desc">
+              每个机器人隔离绑定一个本地项目目录（由 <code>AGENTS.md</code> / <code>CLAUDE.md</code> 定义规则），点击底部「会话记录」即可按人与群查阅多会话对话。
+            </p>
           </div>
-          <button class="btn btn-ghost btn-sm" id="btnRefreshBots">刷新状态</button>
+          <div class="section-head-actions">
+            <div class="live-summary" id="botsLiveSummary"></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshBots">
+              <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65M13.5 2.5v2.75h-2.75" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>刷新</span>
+            </button>
+          </div>
         </div>
 
         <div id="botGrid" class="bot-grid"></div>
+
         <div id="botEmptyState" class="empty-state hidden">
+          <div class="empty-emblem" aria-hidden="true">π</div>
           <p class="empty-title">还没有绑定任何项目机器人</p>
-          <p class="empty-desc">点击右上角「+ 绑定项目机器人」，选择 IM 平台并绑定本地项目目录（如 <code>./examples/sample-qa-project</code>），即可在 IM 或本地调试抽屉中体验。</p>
-          <button class="btn btn-primary" id="btnEmptyAddBot">+ 立即绑定</button>
+          <p class="empty-desc">
+            点击右上角「绑定项目机器人」，接入 IM 平台并绑定本地项目目录（如 <code>./examples/sample-qa-project</code>），即可在企业微信或本地调试台对话。
+          </p>
+          <button type="button" class="btn btn-primary" id="btnEmptyAddBot">立即绑定第一个机器人</button>
         </div>
-      </section>
-
-      <!-- Logs Section -->
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>运行日志</h2>
-            <p class="panel-desc">实时记录来自 IM 与本地调试台的问答、工具调用、耗时与会话重置</p>
-          </div>
-          <div class="panel-actions">
-            <select id="logBotFilter" class="select-sm">
-              <option value="">全部机器人</option>
-            </select>
-            <button class="btn btn-ghost btn-sm" id="btnRefreshLogs">刷新日志</button>
-          </div>
-        </div>
-
-        <div id="logsContainer" class="logs-list"></div>
       </section>
     </main>
   </div>
 
+  <!-- Bot Conversations Chat Modal (Near-Fullscreen) -->
+  <div id="convModalBackdrop" class="modal-backdrop conv-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="convModalTitle">
+    <div class="conv-modal-card">
+      <div class="conv-modal-header">
+        <div class="conv-modal-title-group">
+          <div class="conv-bot-emblem" id="convBotEmblem">π</div>
+          <div class="conv-modal-heading">
+            <div class="conv-title-line">
+              <h3 id="convModalTitle">会话记录</h3>
+              <span class="badge badge-platform" id="convBotPlatformBadge"></span>
+            </div>
+            <p class="conv-modal-meta" id="convModalMeta"></p>
+          </div>
+        </div>
+        <div class="conv-modal-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshConv">
+            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65M13.5 2.5v2.75h-2.75" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>刷新</span>
+          </button>
+          <button type="button" class="icon-btn" id="btnCloseConvModal" aria-label="关闭">
+            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="m4 4 8 8M12 4l-8 8" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="conv-shell">
+        <!-- Left Tree Accordion Rail -->
+        <aside class="conv-sidebar" aria-label="聊天对象与会话树">
+          <div class="conv-sidebar-top">
+            <div class="search-field conv-search-field">
+              <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+                <circle cx="7.2" cy="7.2" r="4.5" />
+                <path d="m10.7 10.7 2.8 2.8" stroke-linecap="round" />
+              </svg>
+              <input
+                type="search"
+                id="convSearchInput"
+                placeholder="搜索人名、群名或聊天内容..."
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="conv-type-tabs" id="convTypeTabs" role="tablist" aria-label="按会话类型筛选">
+              <button type="button" class="conv-type-tab active" data-chat-type="" role="tab">
+                全部 <span class="conv-tab-num" id="convCountAll">0</span>
+              </button>
+              <button type="button" class="conv-type-tab" data-chat-type="group" role="tab">
+                群聊 <span class="conv-tab-num" id="convCountGroup">0</span>
+              </button>
+              <button type="button" class="conv-type-tab" data-chat-type="single" role="tab">
+                单聊 <span class="conv-tab-num" id="convCountSingle">0</span>
+              </button>
+              <button type="button" class="conv-type-tab" data-chat-type="debug" role="tab">
+                调试 <span class="conv-tab-num" id="convCountDebug">0</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="conv-tree" id="convTree"></div>
+        </aside>
+
+        <!-- Right IM Chat Window -->
+        <section class="conv-chat-pane" aria-label="会话聊天内容">
+          <div class="conv-chat-header hidden" id="convChatHeader"></div>
+          <div class="conv-chat-body" id="convChatMessages"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <!-- Create / Edit Bot Modal -->
-  <div id="botModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="botModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="botModalTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="botModalTitle">绑定项目机器人</h3>
-        <button class="icon-btn" id="btnCloseBotModal" aria-label="关闭">✕</button>
+        <div>
+          <div class="modal-eyebrow">WORKSPACE BINDING</div>
+          <h3 id="botModalTitle">绑定项目机器人</h3>
+        </div>
+        <button type="button" class="icon-btn" id="btnCloseBotModal" aria-label="关闭">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="m4 4 8 8M12 4l-8 8" stroke-linecap="round" />
+          </svg>
+        </button>
       </div>
 
       <form id="botForm" class="modal-body">
@@ -96,7 +204,7 @@
           </div>
         </div>
 
-        <!-- Credentials Section (Dynamic per platform) -->
+        <!-- Credentials Section -->
         <div class="subcard">
           <div class="subcard-header">
             <span class="subcard-title">平台凭证接入</span>
@@ -106,7 +214,6 @@
             </div>
           </div>
 
-          <!-- QR Onboarding Pane -->
           <div id="credQrPane" class="qr-pane hidden">
             <div class="qr-box">
               <div id="qrPlaceholder" class="qr-placeholder">
@@ -124,7 +231,6 @@
             <p id="qrStatusText" class="hint-text">扫码成功后将自动填充下方凭证；如果网络受限，可随时切换「手动填写」。</p>
           </div>
 
-          <!-- Manual Credentials Pane -->
           <div id="credManualPane" class="cred-fields"></div>
           <p class="hint-text" id="credOptionalHint">提示：如仅需在本地调试抽屉试用工作区，可先不勾选「立即启动 IM 长连接」并留空凭证。</p>
         </div>
@@ -222,16 +328,21 @@
   </div>
 
   <!-- Local Debug Chat Drawer -->
-  <div id="debugDrawerBackdrop" class="drawer-backdrop hidden">
+  <div id="debugDrawerBackdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="debugBotTitle">
     <aside class="drawer-panel">
       <div class="drawer-header">
-        <div>
+        <div class="drawer-header-copy">
+          <div class="modal-eyebrow">LOCAL SANDBOX DEBUGGER</div>
           <h3 id="debugBotTitle">本地调试对话</h3>
           <p id="debugBotMeta" class="drawer-meta"></p>
         </div>
         <div class="drawer-header-actions">
-          <button class="btn btn-ghost btn-sm" id="btnDebugReset">新会话 (/new)</button>
-          <button class="icon-btn" id="btnCloseDebugDrawer" aria-label="关闭">✕</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnDebugReset">新会话 (/new)</button>
+          <button type="button" class="icon-btn" id="btnCloseDebugDrawer" aria-label="关闭">
+            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="m4 4 8 8M12 4l-8 8" stroke-linecap="round" />
+            </svg>
+          </button>
         </div>
       </div>
 
@@ -241,14 +352,14 @@
         <textarea
           id="debugInput"
           rows="2"
-          placeholder="输入消息测试绑定项目（Enter 发送，Shift+Enter 换行，输入 /new 重置会话）"
+          placeholder="输入消息测试绑定项目（Enter 发送，Shift+Enter 换行，/new 重置会话）"
         ></textarea>
         <button type="submit" class="btn btn-primary" id="btnDebugSend">发送</button>
       </form>
     </aside>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="/app.js"></script>
 </body>

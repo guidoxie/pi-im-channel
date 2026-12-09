@@ -8,7 +8,13 @@ import type { AgentRunner } from "../runners/types.js";
 import type { ChannelOrchestrator } from "../runtime/channel-orchestrator.js";
 import type { TaskQueue } from "../runtime/task-queue.js";
 import type { DataStore } from "../store/data-store.js";
-import type { BotConfig, PermissionProfile, ThinkingLevel } from "../types.js";
+import type {
+  BotConfig,
+  PermissionProfile,
+  RunLogChatType,
+  RunLogStatus,
+  ThinkingLevel,
+} from "../types.js";
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
@@ -106,6 +112,20 @@ function parseThinking(raw: unknown): ThinkingLevel | undefined {
   return undefined;
 }
 
+function parseChatType(raw: string | null): RunLogChatType | undefined {
+  if (raw === "group" || raw === "single" || raw === "debug") {
+    return raw;
+  }
+  return undefined;
+}
+
+function parseLogStatus(raw: string | null): RunLogStatus | undefined {
+  if (raw === "ok" || raw === "error" || raw === "reset") {
+    return raw;
+  }
+  return undefined;
+}
+
 export class WebServer {
   readonly host: string;
   readonly port: number;
@@ -182,6 +202,7 @@ export class WebServer {
       credentials: this.registry.maskCredentials(bot.platform, bot.credentials),
       runtimeStatus: this.channelManager.getStatus(bot.id),
       workspaceInspect: this.store.inspectWorkspaceDir(bot.workspaceDir),
+      logSummary: this.store.getBotRunLogSummary(bot.id),
     };
   }
 
@@ -299,10 +320,24 @@ export class WebServer {
     // GET /api/logs
     if (method === "GET" && pathname === "/api/logs") {
       const botConfigId = parsedUrl.searchParams.get("botConfigId") || undefined;
+      const chatType = parseChatType(parsedUrl.searchParams.get("chatType"));
+      const chatId = parsedUrl.searchParams.get("chatId") || undefined;
+      const userId = parsedUrl.searchParams.get("userId") || undefined;
+      const status = parseLogStatus(parsedUrl.searchParams.get("status"));
+      const keyword = parsedUrl.searchParams.get("q") || undefined;
       const limitRaw = Number(parsedUrl.searchParams.get("limit"));
-      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 100;
-      const logs = this.store.listRunLogs({ botConfigId, limit });
-      sendJson(res, 200, { logs });
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 1000) : 150;
+      const logs = this.store.listRunLogs({
+        botConfigId,
+        chatType,
+        chatId,
+        userId,
+        status,
+        keyword,
+        limit,
+      });
+      const facets = this.store.getRunLogFacets(botConfigId);
+      sendJson(res, 200, { logs, facets });
       return;
     }
 
@@ -482,6 +517,12 @@ export class WebServer {
         enabled: nextEnabled,
       });
 
+      const workspaceChanged =
+        path.resolve(existing.workspaceDir) !== path.resolve(updated.workspaceDir);
+      const rotatedSessions = workspaceChanged
+        ? this.orchestrator.rotateBotSessions(id)
+        : 0;
+
       const currentStatus = this.channelManager.getStatus(id);
       if (updated.enabled) {
         try {
@@ -493,7 +534,7 @@ export class WebServer {
         await this.channelManager.stopBot(id);
       }
 
-      sendJson(res, 200, { bot: this.serializeBot(updated) });
+      sendJson(res, 200, { bot: this.serializeBot(updated), rotatedSessions });
       return;
     }
 
@@ -618,6 +659,48 @@ export class WebServer {
       const chatId = typeof body.chatId === "string" && body.chatId.trim() ? body.chatId.trim() : "web-debug";
       const result = this.orchestrator.resetDebugChat(bot.id, chatId);
       sendJson(res, 200, { ok: true, ...result });
+      return;
+    }
+
+    // GET /api/bots/:id/conversations
+    const conversationsMatch = pathname.match(/^\/api\/bots\/([^/]+)\/conversations$/);
+    if (method === "GET" && conversationsMatch) {
+      const id = decodeURIComponent(conversationsMatch[1]);
+      const bot = this.store.getBot(id);
+      if (!bot) {
+        sendJson(res, 404, { error: `机器人不存在：${id}` });
+        return;
+      }
+      const chatType = parseChatType(parsedUrl.searchParams.get("chatType"));
+      const keyword = parsedUrl.searchParams.get("q") || undefined;
+      const tree = this.store.getBotConversationsTree(bot.id, { chatType, keyword });
+      sendJson(res, 200, tree);
+      return;
+    }
+
+    // GET /api/bots/:id/conversations/messages
+    const convMessagesMatch = pathname.match(/^\/api\/bots\/([^/]+)\/conversations\/messages$/);
+    if (method === "GET" && convMessagesMatch) {
+      const id = decodeURIComponent(convMessagesMatch[1]);
+      const bot = this.store.getBot(id);
+      if (!bot) {
+        sendJson(res, 404, { error: `机器人不存在：${id}` });
+        return;
+      }
+      const chatType = parseChatType(parsedUrl.searchParams.get("chatType"));
+      const chatId = parsedUrl.searchParams.get("chatId") || "";
+      const sessionId = parsedUrl.searchParams.get("sessionId") || "";
+      if (!chatType || !chatId || !sessionId) {
+        sendJson(res, 400, { error: "缺少必要参数：chatType、chatId、sessionId" });
+        return;
+      }
+      const messages = this.store.listSessionMessages({
+        botConfigId: bot.id,
+        chatType,
+        chatId,
+        sessionId,
+      });
+      sendJson(res, 200, { messages });
       return;
     }
 
