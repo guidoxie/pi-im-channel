@@ -6,6 +6,7 @@ import type {
   SendMessageRequest,
   SendMessageResult,
 } from "./channels/types.js";
+import { DingTalkAdapter } from "./channels/dingtalk/dingtalk-adapter.js";
 import { WeComAdapter } from "./channels/wecom/wecom-adapter.js";
 import { PiCliRunner } from "./runners/pi-cli-runner.js";
 import type { AgentRunner } from "./runners/types.js";
@@ -19,6 +20,11 @@ export * from "./types.js";
 export * from "./channels/types.js";
 export * from "./channels/registry.js";
 export * from "./channels/channel-manager.js";
+export * from "./channels/dingtalk/types.js";
+export * from "./channels/dingtalk/stream-client.js";
+export * from "./channels/dingtalk/api-client.js";
+export * from "./channels/dingtalk/qr-onboarding.js";
+export * from "./channels/dingtalk/dingtalk-adapter.js";
 export * from "./channels/wecom/wecom-adapter.js";
 export * from "./channels/wecom/qr-onboarding.js";
 export * from "./runners/types.js";
@@ -55,7 +61,7 @@ export interface ImChannelInstance {
 }
 
 export function createImChannel(options: CreateImChannelOptions = {}): ImChannelInstance {
-  const adapters = options.adapters ?? [new WeComAdapter()];
+  const adapters = options.adapters ?? [new WeComAdapter(), new DingTalkAdapter()];
   const registry = new ChannelRegistry(adapters);
   const store = new DataStore(options.dataDir);
   const runner =

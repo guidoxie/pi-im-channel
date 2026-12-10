@@ -1231,7 +1231,9 @@
 
         return `
           <div class="form-group">
-            <label for="cred_${escapeHtml(field.key)}">${escapeHtml(field.label)}</label>
+            <label for="cred_${escapeHtml(field.key)}">${escapeHtml(field.label)}${
+              field.required ? ' <span class="req">*</span>' : ""
+            }</label>
             <input
               type="${isPassword ? "password" : "text"}"
               id="cred_${escapeHtml(field.key)}"
@@ -1323,12 +1325,13 @@
           body: "{}",
         }
       );
+      if (getSelectedChannel()?.platform !== channel.platform) return;
       state.qrScode = res.scode;
       els.qrImage.src = res.qrDataUrl;
       els.qrAuthLink.href = res.authUrl;
       els.qrPlaceholder.classList.add("hidden");
       els.qrImageWrap.classList.remove("hidden");
-      els.qrStatusText.textContent = "请使用企业微信手机端扫码确认...";
+      els.qrStatusText.textContent = `请使用${channel.displayName}手机端扫码确认...`;
 
       state.qrPollTimer = setInterval(async () => {
         if (!state.qrScode) return;
