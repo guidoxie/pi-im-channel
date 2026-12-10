@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { InboundMessage, ReplyStreamHandle } from "../channels/types.js";
 import type { AgentRunner } from "../runners/types.js";
-import type { DataStore } from "../store/data-store.js";
+import { canonicalizeWorkspaceDir, type DataStore } from "../store/data-store.js";
 import type { BotConfig, RunLogEntry, RunLogStatus } from "../types.js";
 import { ChannelCommandRegistry, type ChannelCommand } from "./commands.js";
 import type { SessionManager } from "./session-manager.js";
@@ -58,8 +58,36 @@ export class ChannelOrchestrator {
       return;
     }
 
+    const chatLockKey = `${bot.id}:${message.chatId}`;
+    const makeWorkspaceSessionLockKey = (workspaceDir: string, sessionId: string): string =>
+      `session:${canonicalizeWorkspaceDir(workspaceDir)}::${sessionId}`;
+
     const matchedCommand = this.commandRegistry.match(prompt);
     if (matchedCommand) {
+      const cmdName = matchedCommand.command.command;
+      const mutatesSessionBinding =
+        cmdName === "/new" ||
+        cmdName === "/unbind" ||
+        (cmdName === "/bind" && matchedCommand.args.trim().length > 0);
+
+      if (mutatesSessionBinding) {
+        const current = this.sessionManager.getSession(bot.id, message.chatId, bot.workspaceDir);
+        const sessionBusy =
+          this.taskQueue.isKeyBusy(chatLockKey) ||
+          Boolean(
+            current &&
+              this.taskQueue.isKeyBusy(
+                makeWorkspaceSessionLockKey(current.workspaceDir, current.sessionId)
+              )
+          );
+        if (sessionBusy) {
+          await reply.finish(
+            "⏳ 当前会话仍在处理中，请等待本轮回复完成后再执行切换或解绑操作。"
+          );
+          return;
+        }
+      }
+
       const startedAt = Date.now();
       try {
         const result = await matchedCommand.command.execute({
@@ -118,20 +146,30 @@ export class ChannelOrchestrator {
       return;
     }
 
-    const sessionKey = `${bot.id}:${message.chatId}`;
+    const session = this.sessionManager.getOrCreateSession(
+      bot.id,
+      message.chatId,
+      bot.workspaceDir
+    );
+    const workspaceSessionLockKey = makeWorkspaceSessionLockKey(
+      session.workspaceDir,
+      session.sessionId
+    );
     const { promise, queuedBehindWork } = this.taskQueue.enqueue(
       bot.id,
-      sessionKey,
+      chatLockKey,
       async () => {
         await this.executeForBot({
           bot,
           chatType: message.chatType,
           chatId: message.chatId,
           userId: message.userId,
+          sessionId: session.sessionId,
           prompt,
           reply,
         });
-      }
+      },
+      [workspaceSessionLockKey]
     );
 
     if (queuedBehindWork) {
@@ -150,15 +188,11 @@ export class ChannelOrchestrator {
     chatType: "single" | "group";
     chatId: string;
     userId: string;
+    sessionId: string;
     prompt: string;
     reply: ReplyStreamHandle;
   }): Promise<void> {
-    const { bot, chatType, chatId, userId, prompt, reply } = params;
-    const session = this.sessionManager.getOrCreateSession(
-      bot.id,
-      chatId,
-      bot.workspaceDir
-    );
+    const { bot, chatType, chatId, userId, sessionId, prompt, reply } = params;
     const startedAt = Date.now();
     let hasStreamedText = false;
 
@@ -168,7 +202,7 @@ export class ChannelOrchestrator {
       const appendSystemPrompt = this.commandRegistry.buildSystemPrompt(bot);
       const result = await this.runner.run({
         bot,
-        sessionId: session.sessionId,
+        sessionId,
         prompt,
         appendSystemPrompt: appendSystemPrompt || undefined,
         onToolStart: (toolName) => {
@@ -195,7 +229,7 @@ export class ChannelOrchestrator {
         chatType,
         chatId,
         userId,
-        sessionId: session.sessionId,
+        sessionId,
         prompt,
         reply: finalText,
         toolsUsed: result.toolsUsed,
@@ -212,7 +246,7 @@ export class ChannelOrchestrator {
         chatType,
         chatId,
         userId,
-        sessionId: session.sessionId,
+        sessionId,
         prompt,
         reply: "",
         toolsUsed: [],

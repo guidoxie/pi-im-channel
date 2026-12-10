@@ -876,4 +876,171 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("blocks mutating /unbind, /new, /bind <target> while busy and serializes cross-bot access to the same session", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-im-session-lock-"));
+    const wsDir = path.join(tmpDir, "shared-workspace");
+    fs.mkdirSync(wsDir, { recursive: true });
+
+    const adapter = new MockAdapter();
+    const events: string[] = [];
+    let releaseFirstRun!: () => void;
+    let firstRunStarted!: () => void;
+    const firstRunStartedPromise = new Promise<void>((resolve) => {
+      firstRunStarted = resolve;
+    });
+    const firstRunGate = new Promise<void>((resolve) => {
+      releaseFirstRun = resolve;
+    });
+
+    const blockingRunner: AgentRunner = {
+      name: "blocking-runner",
+      async listSessions() {
+        return [
+          {
+            sessionId: "s-other",
+            title: "另一个会话",
+            turnCount: 1,
+            createdAt: Date.now() - 1000,
+            updatedAt: Date.now() - 500,
+          },
+        ];
+      },
+      async run(req: AgentRunRequest): Promise<AgentRunResult> {
+        events.push(`start:${req.bot.id}:${req.sessionId}`);
+        if (req.prompt === "long-task") {
+          firstRunStarted();
+          await firstRunGate;
+        }
+        events.push(`end:${req.bot.id}:${req.sessionId}`);
+        return {
+          text: `done:${req.prompt}`,
+          toolsUsed: [],
+          durationMs: 5,
+          stopReason: "stop",
+        };
+      },
+    };
+
+    const app = createImChannel({
+      dataDir: tmpDir,
+      adapters: [adapter],
+      runner: blockingRunner,
+      streamThrottleMs: 0,
+      autoStartEnabledBots: false,
+    });
+
+    try {
+      const botA = app.store.createBot({
+        name: "企微机器人",
+        platform: "mock-im",
+        credentials: { appId: "app_a", appSecret: "sec_a" },
+        workspaceDir: wsDir,
+        permissionProfile: "readonly",
+        enabled: true,
+      });
+      const botB = app.store.createBot({
+        name: "钉钉机器人",
+        platform: "mock-im",
+        credentials: { appId: "app_b", appSecret: "sec_b" },
+        workspaceDir: wsDir,
+        permissionProfile: "readonly",
+        enabled: true,
+      });
+      await app.channelManager.startBot(botA.id);
+      await app.channelManager.startBot(botB.id);
+
+      // Start long-running turn in Bot A
+      const longTurnPromise = adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "long-task",
+      });
+      await firstRunStartedPromise;
+
+      const boundBefore = app.sessionManager.getSession(botA.id, "alice", wsDir);
+      assert.ok(boundBefore);
+
+      // While Bot A is busy, /unbind, /new, and /bind <target> are blocked without mutating binding
+      const blockedUnbind = await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/unbind",
+      });
+      assert.ok(blockedUnbind.finished?.includes("仍在处理中"));
+      assert.equal(
+        app.sessionManager.getSession(botA.id, "alice", wsDir)?.sessionId,
+        boundBefore.sessionId
+      );
+
+      const blockedNew = await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/new",
+      });
+      assert.ok(blockedNew.finished?.includes("仍在处理中"));
+
+      const blockedBind = await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/bind s-other",
+      });
+      assert.ok(blockedBind.finished?.includes("仍在处理中"));
+
+      // Read-only /bind (no arg) is still allowed while busy
+      const readOnlyBindList = await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/bind",
+      });
+      assert.ok(readOnlyBindList.finished?.includes("项目会话列表"));
+
+      // Even if Bot A's bindings are forcibly cleared mid-flight (e.g. bot deleted/edited)
+      // and Bot B binds the same session and sends a message, TaskQueue serializes on sessionId
+      app.orchestrator.unbindBotSessions(botA.id);
+      const bindRes = app.sessionManager.bindSession(botB.id, "bob", wsDir, boundBefore.sessionId);
+      assert.equal(bindRes.ok, true);
+
+      const botBTurnPromise = adapter.simulateMessage({
+        botConfigId: botB.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "bob",
+        userId: "bob",
+        text: "follow-up-from-botB",
+      });
+
+      // Give microtasks a chance to schedule — Bot B must still wait for Bot A to finish
+      await new Promise((r) => setTimeout(r, 25));
+      assert.deepEqual(events, [`start:${botA.id}:${boundBefore.sessionId}`]);
+
+      releaseFirstRun();
+      await Promise.all([longTurnPromise, botBTurnPromise]);
+
+      assert.deepEqual(events, [
+        `start:${botA.id}:${boundBefore.sessionId}`,
+        `end:${botA.id}:${boundBefore.sessionId}`,
+        `start:${botB.id}:${boundBefore.sessionId}`,
+        `end:${botB.id}:${boundBefore.sessionId}`,
+      ]);
+    } finally {
+      await app.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

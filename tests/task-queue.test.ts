@@ -68,4 +68,49 @@ describe("TaskQueue", () => {
     assert.equal(await succeeding, "recovered");
     assert.deepEqual(queue.getGlobalStats(), { active: 0, queued: 0, maxConcurrency: 2 });
   });
+
+  it("serializes tasks sharing extraLockKeys across different bots and tracks isKeyBusy", async () => {
+    const queue = new TaskQueue({ maxConcurrency: 3 });
+    const events: string[] = [];
+    const sharedSessionLock = "session:/workspace::s-shared";
+
+    assert.equal(queue.isKeyBusy(sharedSessionLock), false);
+
+    const t1 = queue.enqueue(
+      "botA",
+      "botA:chatA",
+      async () => {
+        events.push("botA:start");
+        await sleep(30);
+        events.push("botA:end");
+        return "A";
+      },
+      [sharedSessionLock]
+    );
+
+    assert.equal(queue.isKeyBusy("botA:chatA"), true);
+    assert.equal(queue.isKeyBusy(sharedSessionLock), true);
+
+    const t2 = queue.enqueue(
+      "botB",
+      "botB:chatB",
+      async () => {
+        events.push("botB:start");
+        await sleep(10);
+        events.push("botB:end");
+        return "B";
+      },
+      [sharedSessionLock]
+    );
+
+    assert.equal(t2.queuedBehindWork, true);
+    assert.equal(queue.isKeyBusy("botB:chatB"), true);
+
+    const res = await Promise.all([t1.promise, t2.promise]);
+    assert.deepEqual(res, ["A", "B"]);
+    assert.deepEqual(events, ["botA:start", "botA:end", "botB:start", "botB:end"]);
+    assert.equal(queue.isKeyBusy(sharedSessionLock), false);
+    assert.equal(queue.isKeyBusy("botA:chatA"), false);
+    assert.equal(queue.isKeyBusy("botB:chatB"), false);
+  });
 });

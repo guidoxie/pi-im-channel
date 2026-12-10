@@ -6,6 +6,7 @@ export interface TaskQueueOptions {
 interface QueuedTask<T> {
   botConfigId: string;
   sessionKey: string;
+  lockKeys: string[];
   fn: () => Promise<T>;
   resolve: (value: T) => void;
   reject: (reason: unknown) => void;
@@ -20,7 +21,7 @@ export class TaskQueue {
   ) => void;
 
   private activeGlobal = 0;
-  private readonly activeSessions = new Set<string>();
+  private readonly activeLocks = new Set<string>();
   private readonly pending: Array<QueuedTask<any>> = [];
 
   private readonly activeByBot = new Map<string, number>();
@@ -38,17 +39,23 @@ export class TaskQueue {
   enqueue<T>(
     botConfigId: string,
     sessionKey: string,
-    fn: () => Promise<T>
+    fn: () => Promise<T>,
+    extraLockKeys: readonly string[] = []
   ): { promise: Promise<T>; queuedBehindWork: boolean } {
+    const lockKeys = Array.from(
+      new Set([sessionKey, ...extraLockKeys.filter((k) => typeof k === "string" && k.length > 0)])
+    );
+
     const queuedBehindWork =
-      this.activeSessions.has(sessionKey) ||
       this.activeGlobal >= this.maxConcurrency ||
-      this.pending.some((item) => item.sessionKey === sessionKey);
+      lockKeys.some((key) => this.activeLocks.has(key)) ||
+      this.pending.some((item) => item.lockKeys.some((k) => lockKeys.includes(k)));
 
     const promise = new Promise<T>((resolve, reject) => {
       this.pending.push({
         botConfigId,
         sessionKey,
+        lockKeys,
         fn,
         resolve,
         reject,
@@ -59,6 +66,14 @@ export class TaskQueue {
     });
 
     return { promise, queuedBehindWork };
+  }
+
+  isKeyBusy(key: string): boolean {
+    if (!key) return false;
+    return (
+      this.activeLocks.has(key) ||
+      this.pending.some((item) => item.lockKeys.includes(key))
+    );
   }
 
   getBotStats(botConfigId: string): { activeTasks: number; queuedTasks: number } {
@@ -78,8 +93,8 @@ export class TaskQueue {
 
   private schedule(): void {
     while (this.activeGlobal < this.maxConcurrency) {
-      const nextIndex = this.pending.findIndex(
-        (task) => !this.activeSessions.has(task.sessionKey)
+      const nextIndex = this.pending.findIndex((task) =>
+        task.lockKeys.every((key) => !this.activeLocks.has(key))
       );
       if (nextIndex === -1) {
         return;
@@ -89,7 +104,9 @@ export class TaskQueue {
       this.incrementMap(this.queuedByBot, task.botConfigId, -1);
       this.incrementMap(this.activeByBot, task.botConfigId, 1);
       this.activeGlobal += 1;
-      this.activeSessions.add(task.sessionKey);
+      for (const key of task.lockKeys) {
+        this.activeLocks.add(key);
+      }
       this.emitBotStats(task.botConfigId);
 
       void this.runTask(task);
@@ -104,7 +121,9 @@ export class TaskQueue {
       task.reject(err);
     } finally {
       this.activeGlobal = Math.max(0, this.activeGlobal - 1);
-      this.activeSessions.delete(task.sessionKey);
+      for (const key of task.lockKeys) {
+        this.activeLocks.delete(key);
+      }
       this.incrementMap(this.activeByBot, task.botConfigId, -1);
       this.emitBotStats(task.botConfigId);
       this.schedule();
