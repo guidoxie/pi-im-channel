@@ -7,6 +7,7 @@ import type {
   SendMessageResult,
 } from "./channels/types.js";
 import { DingTalkAdapter } from "./channels/dingtalk/dingtalk-adapter.js";
+import { FeishuAdapter } from "./channels/feishu/feishu-adapter.js";
 import { WeComAdapter } from "./channels/wecom/wecom-adapter.js";
 import { PiCliRunner } from "./runners/pi-cli-runner.js";
 import type { AgentRunner } from "./runners/types.js";
@@ -25,6 +26,12 @@ export * from "./channels/dingtalk/stream-client.js";
 export * from "./channels/dingtalk/api-client.js";
 export * from "./channels/dingtalk/qr-onboarding.js";
 export * from "./channels/dingtalk/dingtalk-adapter.js";
+export * from "./channels/feishu/types.js";
+export * from "./channels/feishu/protobuf.js";
+export * from "./channels/feishu/stream-client.js";
+export * from "./channels/feishu/api-client.js";
+export * from "./channels/feishu/qr-onboarding.js";
+export * from "./channels/feishu/feishu-adapter.js";
 export * from "./channels/wecom/wecom-adapter.js";
 export * from "./channels/wecom/qr-onboarding.js";
 export * from "./runners/types.js";
@@ -61,7 +68,11 @@ export interface ImChannelInstance {
 }
 
 export function createImChannel(options: CreateImChannelOptions = {}): ImChannelInstance {
-  const adapters = options.adapters ?? [new WeComAdapter(), new DingTalkAdapter()];
+  const adapters = options.adapters ?? [
+    new WeComAdapter(),
+    new DingTalkAdapter(),
+    new FeishuAdapter(),
+  ];
   const registry = new ChannelRegistry(adapters);
   const store = new DataStore(options.dataDir);
   const runner =

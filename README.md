@@ -2,7 +2,7 @@
 
 一套**双侧可插拔的 IM ↔ 本地项目/工作区 Agent 通道**，同时作为独立本地服务与可复用的 TypeScript 库发布。
 
-- **左侧可插拔 IM 通道层（`ChannelAdapter` + `ChannelRegistry`）**：内置**企业微信长连接 + 扫码绑定适配器（`wecom`）**与**钉钉 Stream 长连接 + AI 卡片流式适配器（`dingtalk`）**；后续接入飞书、Telegram、Slack 仅需实现 `ChannelAdapter` 并注册。
+- **左侧可插拔 IM 通道层（`ChannelAdapter` + `ChannelRegistry`）**：内置**企业微信长连接 + 扫码绑定适配器（`wecom`）**、**钉钉 Stream 长连接 + AI 卡片流式适配器（`dingtalk`）**与**飞书长连接 + CardKit 流式卡片适配器（`feishu`）**；后续接入 Telegram、Slack 等仅需实现 `ChannelAdapter` 并注册。
 - **中间平台无关核心**：多机器人生命周期管理、`(botId, chatId)` 到项目会话的单窗口 1:1 独占逻辑绑定（支持 `/bind`、`/unbind`、`/new`）、同会话串行 + 跨会话并发队列、结构化 JSONL 运行日志、零外部 CDN 的本地 Web 管理台（`127.0.0.1:3456`）。
 - **右侧可插拔 Agent 执行层（`AgentRunner`）**：由执行器自主决定会话物理存储与列举方式；Phase 1 默认内置 `PiCliRunner`（调用本机 `pi --mode json` + 仓库内置安全守卫扩展 `guard-extension.ts`，会话隔离存放在 `<dataDir>/sessions/`，不读写 `~/.pi/agent/sessions/`）；后续基于 `@earendil-works/pi-agent-core` 自研 Agent 时仅需实现约 30 行 `AgentRunner` 适配器。
 
@@ -57,6 +57,18 @@ npm run dev
      - **AI 卡片内容变量名**（可选，留空默认 `content`）。
 2. 启用长连接后，支持单聊/群聊 `@机器人`（兼容纯文本、`richText` 富文本、语音转写文本），以及 `/bind`、`/unbind`、`/new` 会话管理命令。
 3. 支持主动推送消息：单聊传入用户 `staffId`（调用 `oToMessages/batchSend`），群聊传入 `openConversationId`（`cid...`，调用 `groupMessages/send`）。
+
+---
+
+## 飞书机器人（WebSocket 长连接 + 扫码绑定 + CardKit 流式卡片）
+
+1. 在管理台点击 **「+ 绑定项目机器人」**，选择平台 **飞书 (feishu)**：
+   - **扫码绑定（推荐）**：点击「生成绑定二维码」，用手机飞书扫码确认创建/授权个人助手应用，自动回填 `App ID` 与 `App Secret`（海外 Lark 租户会自动回填 `domain: lark`）。
+   - **手动填写**：也可在飞书开放平台创建企业自建应用、添加「机器人」能力、开通 `im:message` / `im:message:send_as_bot`（流式打字机卡片需开通 `cardkit:card:write`），在「事件与回调」中选择 **使用长连接接收事件** 并订阅 `im.message.receive_v1`（无需公网 IP / 域名），发布版本后切换「手动填写」录入凭证：
+     - **App ID**（`cli_...`）与 **App Secret**（必填）；
+     - **服务区域**（可选，留空默认 `feishu` 国内版，海外版填 `lark` 或自定义 `https://` OpenAPI 域名）。
+2. 启用长连接后，支持单聊/群聊 `@机器人`（兼容纯文本与 `post` 富文本），以及 `/bind`、`/unbind`、`/new` 会话管理命令；流式输出自动使用飞书 CardKit v1 卡片打字机渲染，若未开通 `cardkit:card:write` 权限则自动降级为 Markdown 互动卡片回复。
+3. 支持主动推送消息：传入会话 `chat_id`（`oc_...`，单聊/群聊通用）、用户 `open_id`（`ou_...`）、`union_id`（`on_...`）、邮箱或 `user_id`，适配器自动识别 `receive_id_type` 并发送 Markdown 互动卡片或纯文本。
 
 ---
 
