@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>内置命令执行与会话绑定状态流转 · State Machine</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --color-paper:       #f5f5f5;
+      --color-paper-2:     #ececec;
+      --color-ink:         #2d3142;
+      --color-muted:       #4f5d75;
+      --color-soft:        #5a6580;
+      --color-rule:        rgba(45,49,66,0.12);
+      --color-rule-solid:  #bfc0c0;
+      --color-accent:      #bf4520;
+      --color-accent-tint: rgba(191,69,32,0.08);
+      --color-link:        #2e5aa8;
+      --font-sans:   'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:  'Instrument Serif', 'Noto Serif', 'Noto Serif TC', 'Songti SC', serif;
+      --font-mono:   'Geist Mono', ui-monospace, Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      min-height: 100vh;
+      padding: 3rem 2rem;
+      color: var(--color-ink);
+    }
+
+    .container { max-width: 1280px; margin: 0 auto; }
+
+    .header { margin-bottom: 2rem; }
+
+    .header-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.65rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.75rem, 2.8vw + 0.9rem, 2.35rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 0.5rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 0.975rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 68ch;
+    }
+
+    .diagram-container {
+      width: 100%;
+      background: transparent;
+      border: none;
+      padding: 0;
+      overflow-x: auto;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr 0.85fr;
+      gap: 1rem;
+      margin-top: 1.5rem;
+    }
+
+    @media (max-width: 900px) {
+      .cards { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: #ffffff;
+      border-radius: 6px;
+      border: 1px solid var(--color-rule);
+      padding: 1.25rem;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-bottom: 0.875rem;
+      padding-bottom: 0.875rem;
+      border-bottom: 1px solid rgba(45,49,66,0.08);
+    }
+
+    .card-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .card-dot.ink   { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card-dot.coral { background: var(--color-accent); }
+    .card-dot.link  { background: var(--color-link); }
+
+    .card h3 {
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--color-ink);
+    }
+
+    .card ul {
+      list-style: none;
+      color: var(--color-muted);
+      font-size: 0.8125rem;
+      line-height: 1.6;
+    }
+
+    .card li {
+      margin-bottom: 0.35rem;
+      padding-left: 0.875rem;
+      position: relative;
+    }
+
+    .card li::before {
+      content: '—';
+      position: absolute;
+      left: 0;
+      color: rgba(45,49,66,0.28);
+      font-size: 0.75rem;
+    }
+
+    .card code {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: var(--color-ink);
+    }
+
+    .footer {
+      margin-top: 2rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid rgba(45,49,66,0.10);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <div class="header">
+      <p class="header-eyebrow">State Machine · Built-in Commands · 2026-12-10</p>
+      <h1>内置命令执行与会话绑定状态流转</h1>
+      <p class="subtitle">描述单个聊天窗口 (botConfigId, chatId) 在未绑定与已绑定项目会话之间的完整迁移：普通消息自动建连与原地追加、/bind 列举快照与独占守卫校验、以及 /unbind 与 /new 释放占用。</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pi-im-cmd-state-title pi-im-cmd-state-desc">
+        <title id="pi-im-cmd-state-title">内置命令执行与会话绑定状态流转图</title>
+        <desc id="pi-im-cmd-state-desc">状态机展示单个聊天窗口从未绑定状态出发，通过普通消息自动创建并绑定项目会话，或通过 /bind 列举候选快照并经独占守卫校验后切换绑定并反馈本地摘要；若会话已被其他对话占用则拒绝且原状态不变；通过 /unbind 或 /new 解绑并释放占用。</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#bf4520"/>
+          </marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+          </marker>
+        </defs>
+
+        <!-- Clean paper background -->
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- =================================================================
+             1. TRANSITIONS (drawn BEFORE state boxes; all orthogonal, 0 crossings)
+             ================================================================= -->
+
+        <!-- T1: Start dot -> S1 (UNBOUND) -->
+        <line x1="94" y1="328" x2="160" y2="328" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- T2: S1 (UNBOUND) -> S2 (LISTED) via /bind -->
+        <path d="M 304,284 V 188 Q 304,180 312,180 H 480"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="368" y="160" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="392" y="169" fill="#5a6580" font-size="8"
+              font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">/BIND</text>
+
+        <!-- T3: S4 (BOUND) -> S2 (LISTED) via /bind (dashed) -->
+        <path d="M 924,284 V 188 Q 924,180 916,180 H 704"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <rect x="792" y="160" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="816" y="169" fill="#5a6580" font-size="8"
+              font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">/BIND</text>
+
+        <!-- T4: S2 (LISTED) -> S3 (GUARD) via /bind <n> -->
+        <line x1="592" y1="224" x2="592" y2="284" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="602" y="248" width="68" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="636" y="257" fill="#5a6580" font-size="8"
+              font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">/BIND &lt;N&gt;</text>
+
+        <!-- T5: S1 (UNBOUND) -> S3 (GUARD) direct /bind <n> without snapshot (dashed) -->
+        <line x1="360" y1="328" x2="480" y2="328" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <rect x="386" y="308" width="68" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="420" y="317" fill="#5a6580" font-size="8"
+              font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">/BIND &lt;N&gt;</text>
+
+        <!-- T6: S3 (GUARD) -> S4 (BOUND) [free] / switch + local summary (FOCAL #2 — coral arrow) -->
+        <line x1="704" y1="328" x2="864" y2="328" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <rect x="736" y="308" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="784" y="317" fill="#bf4520" font-size="8"
+              font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FREE · SUMMARY</text>
+
+        <!-- T7: S3 (GUARD) -> S5 (REJECTED) [occupied] -->
+        <line x1="592" y1="372" x2="592" y2="456" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="602" y="408" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="634" y="417" fill="#5a6580" font-size="8"
+              font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OCCUPIED</text>
+
+        <!-- T8: S1 (UNBOUND) -> S4 (BOUND) on normal message -> auto-create & bind (top highway) -->
+        <path d="M 216,284 V 84 Q 216,76 224,76 H 1016 Q 1024,76 1024,84 V 284"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="552" y="56" width="84" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="594" y="65" fill="#2e5aa8" font-size="8"
+              font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MSG / NEW ID</text>
+
+        <!-- T9: S4 (BOUND) -> S1 (UNBOUND) via /unbind or /new (bottom highway, dashed) -->
+        <path d="M 984,372 V 572 Q 984,580 976,580 H 268 Q 260,580 260,572 V 372"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <rect x="760" y="560" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="808" y="569" fill="#5a6580" font-size="8"
+              font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">/UNBIND · /NEW</text>
+
+        <!-- T10: S4 (BOUND) self-loop on normal message (append in-place) -->
+        <path d="M 1104,308 H 1184 Q 1192,308 1192,316 V 340 Q 1192,348 1184,348 H 1104"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="1112" y="288" width="80" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1152" y="297" fill="#2e5aa8" font-size="8"
+              font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CHAT APPEND</text>
+
+        <!-- =================================================================
+             2. STATE NODES (5 states + start dot; 1 coral focal state)
+             ================================================================= -->
+
+        <!-- Start dot -->
+        <circle cx="88" cy="328" r="6" fill="#2d3142"/>
+
+        <!-- S1: UNBOUND -->
+        <rect x="160" y="284" width="200" height="88" rx="8" fill="#f5f5f5"/>
+        <rect x="160" y="284" width="200" height="88" rx="8" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="168" y="292" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="188" y="301" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STATE</text>
+        <text x="260" y="332" fill="#2d3142" font-size="14" font-weight="600"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">未绑定会话</text>
+        <text x="260" y="352" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">no active binding</text>
+
+        <!-- S2: LISTED -->
+        <rect x="480" y="136" width="224" height="88" rx="8" fill="#f5f5f5"/>
+        <rect x="480" y="136" width="224" height="88" rx="8" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="488" y="144" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="514" y="153" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SNAPSHOT</text>
+        <text x="592" y="184" fill="#2d3142" font-size="14" font-weight="600"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">已列举候选列表</text>
+        <text x="592" y="204" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">top 10 · no IDs · [current/used]</text>
+
+        <!-- S3: GUARD CHECK -->
+        <rect x="480" y="284" width="224" height="88" rx="8" fill="#f5f5f5"/>
+        <rect x="480" y="284" width="224" height="88" rx="8" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="488" y="292" width="40" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="508" y="301" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GUARD</text>
+        <text x="592" y="332" fill="#2d3142" font-size="14" font-weight="600"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">独占绑定校验</text>
+        <text x="592" y="352" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">findSessionOwner(ws, id)</text>
+
+        <!-- S4: BOUND (FOCAL #1 — coral) -->
+        <rect x="864" y="284" width="240" height="88" rx="8" fill="#f5f5f5"/>
+        <rect x="864" y="284" width="240" height="88" rx="8" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <rect x="872" y="292" width="44" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
+        <text x="894" y="301" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ACTIVE</text>
+        <text x="984" y="332" fill="#2d3142" font-size="14" font-weight="600"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">已绑定项目会话</text>
+        <text x="984" y="352" fill="#bf4520" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1:1 exclusive · persist &amp; append</text>
+
+        <!-- S5: REJECTED -->
+        <rect x="480" y="456" width="224" height="88" rx="8" fill="#f5f5f5"/>
+        <rect x="480" y="456" width="224" height="88" rx="8" fill="rgba(45,49,66,0.02)" stroke="#5a6580" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="488" y="464" width="52" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.45)" stroke-width="0.8"/>
+        <text x="514" y="473" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">REJECTED</text>
+        <text x="592" y="504" fill="#2d3142" font-size="14" font-weight="600"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" text-anchor="middle">拒绝绑定（原态不变）</text>
+        <text x="592" y="524" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">prompt other chat to /unbind</text>
+
+        <!-- Global wildcard transition annotation (per type-state.md anti-pattern rule) -->
+        <text x="48" y="612" fill="#5a6580" font-size="14" font-style="italic"
+              font-family="'Instrument Serif', 'Noto Serif', 'Songti SC', serif">
+          * Any state -&gt; Unbound when bot workspaceDir changes or bot is deleted (unbindBotSessions).
+        </text>
+
+        <!-- =================================================================
+             3. HORIZONTAL LEGEND STRIP (outside diagram area)
+             ================================================================= -->
+        <line x1="40" y1="636" x2="1240" y2="636" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="40" y="664" fill="#4f5d75" font-size="8" font-weight="500"
+              font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+
+        <!-- Item 1: Focal bound state -->
+        <rect x="120" y="654" width="16" height="12" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="144" y="664" fill="#4f5d75" font-size="12" font-weight="500"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">活跃独占绑定态</text>
+
+        <!-- Item 2: Normal state -->
+        <rect x="268" y="654" width="16" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="292" y="664" fill="#4f5d75" font-size="12" font-weight="500"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">常规 / 候选状态</text>
+
+        <!-- Item 3: Guard -->
+        <rect x="416" y="654" width="16" height="12" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="440" y="664" fill="#4f5d75" font-size="12" font-weight="500"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">守卫校验节点</text>
+
+        <!-- Item 4: Coral arrow -->
+        <line x1="548" y1="660" x2="576" y2="660" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <text x="584" y="664" fill="#4f5d75" font-size="12" font-weight="500"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">校验通过并回显摘要</text>
+
+        <!-- Item 5: Blue arrow -->
+        <line x1="728" y1="660" x2="756" y2="660" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="764" y="664" fill="#4f5d75" font-size="12" font-weight="500"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">普通对话执行（自动建连 / 原地追加）</text>
+
+        <!-- Item 6: Dashed arrow -->
+        <line x1="1008" y1="660" x2="1036" y2="660" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="1044" y="664" fill="#4f5d75" font-size="12" font-weight="500"
+              font-family="'Geist', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">解绑 / 兜底 / 重列路径</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <span class="card-dot coral"></span>
+          <h3><code>/bind</code> 与 <code>/bind &lt;序号&gt;</code></h3>
+        </div>
+        <ul>
+          <li>无参 <code>/bind</code>：调用 <code>runner.listSessions(workspaceDir)</code> 读取项目最近 10 条会话（不展示 ID 前缀），缓存本窗口序号快照，标注 <code>[当前]</code> 与 <code>[已占用]</code>。</li>
+          <li>带参 <code>/bind &lt;序号&gt;</code>：优先按本窗口快照定位，防止并发新会话挤位；若已被其他对话绑定则拒绝并保持原状态不变。</li>
+          <li>切换成功后直接反馈 Runner 提供的本地摘要（默认 <code>PiCliRunner</code> 0-Token 解析 <code>.jsonl</code>），包含标题、轮数、最近活跃时间及最后一轮问答预览。</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-dot ink"></span>
+          <h3><code>/unbind</code> 与 <code>/new</code></h3>
+        </div>
+        <ul>
+          <li><code>/unbind</code>：删除当前窗口在 <code>sessions-state.json</code> 中的绑定记录并释放占用；若本就未绑定则友好提示。</li>
+          <li><code>/new</code>：复用同一解绑逻辑，清空当前指针并释放原会话；不预建空会话，等下条普通消息再分配新 ID。</li>
+          <li>无空闲自动超时机制，绑定关系持久生效直至显式切换或解绑。</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-dot link"></span>
+          <h3>普通消息与异常兜底</h3>
+        </div>
+        <ul>
+          <li>未绑定态收到普通消息：自动生成合规 <code>s-&lt;ts&gt;-&lt;rand&gt;</code> 并建立绑定。</li>
+          <li>已绑定态收到普通消息：交由 <code>AgentRunner.run({ bot, sessionId })</code> 原地延续该会话上下文（默认 <code>PiCliRunner</code> 追加写入项目 <code>.jsonl</code>）。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>pi-im-channel · Built-in Commands &amp; Exclusive Session Lifecycle</span>
+      <span>2026-12-10</span>
+    </div>
+
+  </div>
+</body>
+</html>

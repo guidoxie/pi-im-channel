@@ -288,27 +288,6 @@ describe("DataStore", () => {
     }
   });
 
-  it("groups session directories by canonical workspaceDir rather than botConfigId", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-im-ws-sessions-"));
-    const wsA = path.join(tmpDir, "repo-alpha");
-    const wsB = path.join(tmpDir, "repo-beta");
-    fs.mkdirSync(wsA, { recursive: true });
-    fs.mkdirSync(wsB, { recursive: true });
-    try {
-      const store = new DataStore(path.join(tmpDir, "data"));
-      const dirA1 = store.getWorkspaceSessionDir(wsA);
-      const dirA2 = store.getWorkspaceSessionDir(`${wsA}/.`);
-      const dirB = store.getWorkspaceSessionDir(wsB);
-
-      assert.equal(dirA1, dirA2);
-      assert.notEqual(dirA1, dirB);
-      assert.ok(fs.existsSync(dirA1));
-      assert.ok(fs.existsSync(dirB));
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
   it("inspects the built-in examples/sample-qa-project workspace accurately", () => {
     const sampleDir = path.resolve(process.cwd(), "examples/sample-qa-project");
     const info = inspectWorkspaceDir(sampleDir);

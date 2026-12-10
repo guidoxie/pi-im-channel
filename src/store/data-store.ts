@@ -43,18 +43,6 @@ export function canonicalizeWorkspaceDir(workspaceDir: string): string {
   }
 }
 
-export function buildWorkspaceSessionDirName(workspaceDir: string): string {
-  const canonical = canonicalizeWorkspaceDir(workspaceDir);
-  const rawBase = path
-    .basename(canonical)
-    .replace(/[^a-zA-Z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
-  const prefix = rawBase || "workspace";
-  const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 12);
-  return `${prefix}-${hash}`;
-}
-
 function isPermissionProfile(value: unknown): value is PermissionProfile {
   return value === "readonly" || value === "scripts" || value === "workspace_rw";
 }
@@ -176,27 +164,18 @@ export class DataStore {
   private readonly botsFile: string;
   private readonly sessionsStateFile: string;
   private readonly logsDir: string;
-  private readonly sessionsDir: string;
 
   constructor(dataDir?: string) {
     this.dataDir = resolveDefaultDataDir(dataDir);
     this.botsFile = path.join(this.dataDir, "bots.json");
     this.sessionsStateFile = path.join(this.dataDir, "sessions-state.json");
     this.logsDir = path.join(this.dataDir, "logs");
-    this.sessionsDir = path.join(this.dataDir, "sessions");
     this.ensureDirs();
   }
 
   ensureDirs(): void {
     fs.mkdirSync(this.dataDir, { recursive: true });
     fs.mkdirSync(this.logsDir, { recursive: true });
-    fs.mkdirSync(this.sessionsDir, { recursive: true });
-  }
-
-  getWorkspaceSessionDir(workspaceDir: string): string {
-    const dir = path.join(this.sessionsDir, buildWorkspaceSessionDirName(workspaceDir));
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
   }
 
   listBots(): BotConfig[] {

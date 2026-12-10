@@ -5,8 +5,10 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import {
   ChannelSendError,
+  PiCliRunner,
   WeComAdapter,
   buildPiCliArgs,
+  canonicalizeWorkspaceDir,
   createImChannel,
   formatWeComError,
   listPiSessionsInDir,
@@ -21,6 +23,7 @@ import {
   type OutboundMessage,
   type OutboundMessageTarget,
   type ReplyStreamHandle,
+  type WorkspaceSessionSummary,
 } from "../src/lib.js";
 import { createWebServer } from "../src/web/index.js";
 
@@ -99,22 +102,27 @@ class MockAdapter implements ChannelAdapter {
 class MockAgentRunner implements AgentRunner {
   readonly name = "mock-pi-agent-core";
   readonly seenSessions: string[] = [];
-  readonly seenSessionDirs: string[] = [];
+  readonly seenWorkspaces: string[] = [];
   readonly seenAppendSystemPrompts: Array<string | undefined> = [];
   shouldThrow = false;
   private tickMs = 1_700_000_000_000;
+  private readonly sessionsByWorkspace = new Map<string, Map<string, WorkspaceSessionSummary>>();
 
   async checkHealth() {
     return { ok: true, detail: "mock runner healthy" };
   }
 
-  listSessions(sessionDir: string) {
-    return listPiSessionsInDir(sessionDir);
+  listSessions(workspaceDir: string): WorkspaceSessionSummary[] {
+    const key = canonicalizeWorkspaceDir(workspaceDir);
+    const map = this.sessionsByWorkspace.get(key);
+    if (!map) return [];
+    return Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
   async run(req: AgentRunRequest): Promise<AgentRunResult> {
+    const canonicalWs = canonicalizeWorkspaceDir(req.bot.workspaceDir);
     this.seenSessions.push(req.sessionId);
-    this.seenSessionDirs.push(req.sessionDir);
+    this.seenWorkspaces.push(canonicalWs);
     this.seenAppendSystemPrompts.push(req.appendSystemPrompt);
     if (this.shouldThrow) {
       throw new Error("simulated runner failure");
@@ -125,40 +133,30 @@ class MockAgentRunner implements AgentRunner {
     req.onTextDelta?.("回答：", "回答：");
     req.onTextDelta?.(req.prompt, replyText);
 
-    // Persist a pi-compatible JSONL session transcript so /bind listing & summaries work end-to-end
-    fs.mkdirSync(req.sessionDir, { recursive: true });
-    const sessionFile = path.join(req.sessionDir, `${req.sessionId}.jsonl`);
+    // Runner owns its own session storage (in-memory here, no filesystem sessionDir needed)
     this.tickMs += 60_000;
-    const tsUser = new Date(this.tickMs).toISOString();
-    this.tickMs += 1_000;
-    const tsAsst = new Date(this.tickMs).toISOString();
-    const lines: string[] = [];
-    if (!fs.existsSync(sessionFile)) {
-      lines.push(
-        JSON.stringify({
-          type: "session",
-          version: 3,
-          id: req.sessionId,
-          timestamp: tsUser,
-          cwd: req.bot.workspaceDir,
-        })
-      );
+    let wsMap = this.sessionsByWorkspace.get(canonicalWs);
+    if (!wsMap) {
+      wsMap = new Map();
+      this.sessionsByWorkspace.set(canonicalWs, wsMap);
     }
-    lines.push(
-      JSON.stringify({
-        type: "message",
-        timestamp: tsUser,
-        message: { role: "user", content: [{ type: "text", text: req.prompt }] },
-      })
-    );
-    lines.push(
-      JSON.stringify({
-        type: "message",
-        timestamp: tsAsst,
-        message: { role: "assistant", content: [{ type: "text", text: replyText }] },
-      })
-    );
-    fs.appendFileSync(sessionFile, lines.join("\n") + "\n", "utf8");
+    const existing = wsMap.get(req.sessionId);
+    if (existing) {
+      existing.turnCount += 1;
+      existing.updatedAt = this.tickMs;
+      existing.lastUserMessage = req.prompt;
+      existing.lastAssistantMessage = replyText;
+    } else {
+      wsMap.set(req.sessionId, {
+        sessionId: req.sessionId,
+        title: req.prompt,
+        turnCount: 1,
+        createdAt: this.tickMs,
+        updatedAt: this.tickMs,
+        lastUserMessage: req.prompt,
+        lastAssistantMessage: replyText,
+      });
+    }
 
     return {
       text: replyText,
@@ -375,16 +373,19 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
       const cliArgs = buildPiCliArgs(
         {
           bot,
-          sessionId: "im-abc123-g1",
-          sessionDir: tmpDir,
+          sessionId: "s-abc123-001",
           prompt: "有哪些命令",
           appendSystemPrompt: injected,
         },
-        "/tmp/guard-extension.js"
+        "/tmp/guard-extension.js",
+        tmpDir
       );
       const flagIdx = cliArgs.indexOf("--append-system-prompt");
       assert.ok(flagIdx !== -1);
       assert.equal(cliArgs[flagIdx + 1], injected);
+      const sessionDirIdx = cliArgs.indexOf("--session-dir");
+      assert.ok(sessionDirIdx !== -1);
+      assert.equal(cliArgs[sessionDirIdx + 1], tmpDir);
     } finally {
       await app.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -723,7 +724,7 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
       assert.ok(bindOkText.includes("最近提问：请再看一下超时配置默认值"));
       assert.ok(bindOkText.includes("最近回复：回答：请再看一下超时配置默认值"));
 
-      // Continuing conversation in Bot B uses Session 1 in the shared workspace session dir
+      // Continuing conversation in Bot B uses Session 1 on the same canonical workspace
       await adapter.simulateMessage({
         botConfigId: botB.id,
         platform: "mock-im",
@@ -733,7 +734,7 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
         text: "接着排查重试次数",
       });
       assert.equal(runner.seenSessions[3], session1Id);
-      assert.equal(runner.seenSessionDirs[3], runner.seenSessionDirs[0]);
+      assert.equal(runner.seenWorkspaces[3], runner.seenWorkspaces[0]);
 
       // Alice unbinds Session 2, then deletes Bot B via Web API -> releases Session 1 as well
       const unbindRes = await adapter.simulateMessage({
@@ -822,6 +823,55 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
       assert.equal(list[0].turnCount, 1);
       assert.equal(list[0].lastUserMessage, "第一轮问题");
       assert.equal(list[0].lastAssistantMessage, "第一轮最终回答");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("lets PiCliRunner own workspace session directory resolution and listing", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-im-runner-storage-"));
+    const wsA = path.join(tmpDir, "repo-alpha");
+    const wsB = path.join(tmpDir, "repo-beta");
+    const sessionsRoot = path.join(tmpDir, "custom-sessions");
+    fs.mkdirSync(wsA, { recursive: true });
+    fs.mkdirSync(wsB, { recursive: true });
+
+    try {
+      const piRunner = new PiCliRunner({ sessionsRootDir: sessionsRoot });
+      const dirA1 = piRunner.getWorkspaceSessionDir(wsA);
+      const dirA2 = piRunner.getWorkspaceSessionDir(`${wsA}/.`);
+      const dirB = piRunner.getWorkspaceSessionDir(wsB);
+
+      assert.equal(dirA1, dirA2);
+      assert.notEqual(dirA1, dirB);
+      assert.ok(dirA1.startsWith(sessionsRoot));
+      assert.deepEqual(piRunner.listSessions(wsA), []);
+
+      fs.mkdirSync(dirA1, { recursive: true });
+      fs.writeFileSync(
+        path.join(dirA1, "s-one.jsonl"),
+        [
+          JSON.stringify({
+            type: "session",
+            version: 3,
+            id: "s-one",
+            timestamp: "2026-12-10T01:00:00.000Z",
+            cwd: wsA,
+          }),
+          JSON.stringify({
+            type: "message",
+            timestamp: "2026-12-10T01:01:00.000Z",
+            message: { role: "user", content: [{ type: "text", text: "测试 Runner 自主存储" }] },
+          }),
+        ].join("\n") + "\n",
+        "utf8"
+      );
+
+      const listedA = piRunner.listSessions(wsA);
+      assert.equal(listedA.length, 1);
+      assert.equal(listedA[0].sessionId, "s-one");
+      assert.equal(listedA[0].title, "测试 Runner 自主存储");
+      assert.deepEqual(piRunner.listSessions(wsB), []);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

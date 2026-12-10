@@ -1,7 +1,9 @@
 import { execFile, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { canonicalizeWorkspaceDir, resolveDefaultDataDir } from "../store/data-store.js";
 import type { PermissionProfile } from "../types.js";
 import { JsonStreamParser } from "./json-stream-parser.js";
 import type {
@@ -197,7 +199,20 @@ export function listPiSessionsInDir(sessionDir: string): WorkspaceSessionSummary
 export interface PiCliRunnerOptions {
   piBinary?: string;
   guardExtensionPath?: string;
+  sessionsRootDir?: string;
   timeoutMs?: number;
+}
+
+export function buildWorkspaceSessionDirName(workspaceDir: string): string {
+  const canonical = canonicalizeWorkspaceDir(workspaceDir);
+  const rawBase = path
+    .basename(canonical)
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  const prefix = rawBase || "workspace";
+  const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 12);
+  return `${prefix}-${hash}`;
 }
 
 export function resolveDefaultGuardExtensionPath(): string {
@@ -228,7 +243,8 @@ export function getToolsFlagForProfile(profile: PermissionProfile): string {
 
 export function buildPiCliArgs(
   req: AgentRunRequest,
-  guardExtensionPath: string
+  guardExtensionPath: string,
+  sessionDir: string
 ): string[] {
   const args = [
     "--mode",
@@ -244,7 +260,7 @@ export function buildPiCliArgs(
     "--tools",
     getToolsFlagForProfile(req.bot.permissionProfile),
     "--session-dir",
-    req.sessionDir,
+    sessionDir,
     "--session-id",
     req.sessionId,
   ];
@@ -267,19 +283,27 @@ export class PiCliRunner implements AgentRunner {
   readonly name = "pi-cli";
   private readonly piBinary: string;
   private readonly guardExtensionPath: string;
+  private readonly sessionsRootDir: string;
   private readonly timeoutMs: number;
 
   constructor(options: PiCliRunnerOptions = {}) {
     this.piBinary = options.piBinary ?? process.env.PI_BINARY ?? "pi";
     this.guardExtensionPath = options.guardExtensionPath ?? resolveDefaultGuardExtensionPath();
+    this.sessionsRootDir = path.resolve(
+      options.sessionsRootDir ?? path.join(resolveDefaultDataDir(), "sessions")
+    );
     const envTimeout = Number(process.env.IM_CHANNEL_RUN_TIMEOUT_MS);
     this.timeoutMs =
       options.timeoutMs ??
       (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : DEFAULT_TIMEOUT_MS);
   }
 
-  listSessions(sessionDir: string): WorkspaceSessionSummary[] {
-    return listPiSessionsInDir(sessionDir);
+  getWorkspaceSessionDir(workspaceDir: string): string {
+    return path.join(this.sessionsRootDir, buildWorkspaceSessionDirName(workspaceDir));
+  }
+
+  listSessions(workspaceDir: string): WorkspaceSessionSummary[] {
+    return listPiSessionsInDir(this.getWorkspaceSessionDir(workspaceDir));
   }
 
   async checkHealth(): Promise<AgentRunnerHealth> {
@@ -314,10 +338,11 @@ export class PiCliRunner implements AgentRunner {
       throw new Error(`绑定工作区目录不存在或不是目录：${workspaceDir}`);
     }
 
-    fs.mkdirSync(req.sessionDir, { recursive: true });
+    const sessionDir = this.getWorkspaceSessionDir(workspaceDir);
+    fs.mkdirSync(sessionDir, { recursive: true });
 
     const startedAt = Date.now();
-    const args = buildPiCliArgs(req, this.guardExtensionPath);
+    const args = buildPiCliArgs(req, this.guardExtensionPath, sessionDir);
 
     const parser = new JsonStreamParser({
       onTextDelta: req.onTextDelta,

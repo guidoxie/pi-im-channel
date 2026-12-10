@@ -1,3 +1,4 @@
+import path from "node:path";
 import { ChannelManager } from "./channels/channel-manager.js";
 import { ChannelRegistry } from "./channels/registry.js";
 import type {
@@ -57,7 +58,11 @@ export function createImChannel(options: CreateImChannelOptions = {}): ImChannel
   const adapters = options.adapters ?? [new WeComAdapter()];
   const registry = new ChannelRegistry(adapters);
   const store = new DataStore(options.dataDir);
-  const runner = options.runner ?? new PiCliRunner();
+  const runner =
+    options.runner ??
+    new PiCliRunner({
+      sessionsRootDir: path.join(store.dataDir, "sessions"),
+    });
   const sessionManager = new SessionManager({ store });
 
   let channelManagerRef: ChannelManager | null = null;

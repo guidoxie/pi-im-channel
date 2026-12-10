@@ -3,7 +3,6 @@ import type { BotConfig } from "../types.js";
 export interface AgentRunRequest {
   bot: BotConfig;
   sessionId: string;
-  sessionDir: string;
   prompt: string;
   appendSystemPrompt?: string;
   signal?: AbortSignal;
@@ -44,7 +43,7 @@ export interface AgentRunner {
   readonly name: string;
   checkHealth?(): Promise<AgentRunnerHealth>;
   listSessions?(
-    sessionDir: string
+    workspaceDir: string
   ): Promise<WorkspaceSessionSummary[]> | WorkspaceSessionSummary[];
   run(req: AgentRunRequest): Promise<AgentRunResult>;
 }

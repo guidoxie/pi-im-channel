@@ -75,8 +75,7 @@ export class ChannelOrchestrator {
             if (!this.runner.listSessions) {
               return [];
             }
-            const sessionDir = this.store.getWorkspaceSessionDir(bot.workspaceDir);
-            return await this.runner.listSessions(sessionDir);
+            return await this.runner.listSessions(bot.workspaceDir);
           },
           commands: this.commandRegistry.list(),
         });
@@ -160,7 +159,6 @@ export class ChannelOrchestrator {
       chatId,
       bot.workspaceDir
     );
-    const sessionDir = this.store.getWorkspaceSessionDir(bot.workspaceDir);
     const startedAt = Date.now();
     let hasStreamedText = false;
 
@@ -171,7 +169,6 @@ export class ChannelOrchestrator {
       const result = await this.runner.run({
         bot,
         sessionId: session.sessionId,
-        sessionDir,
         prompt,
         appendSystemPrompt: appendSystemPrompt || undefined,
         onToolStart: (toolName) => {

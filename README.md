@@ -3,8 +3,8 @@
 一套**双侧可插拔的 IM ↔ 本地项目/工作区 Agent 通道**，同时作为独立本地服务与可复用的 TypeScript 库发布。
 
 - **左侧可插拔 IM 通道层（`ChannelAdapter` + `ChannelRegistry`）**：Phase 1 内置**企业微信长连接 + 扫码绑定适配器（`wecom`）**；后续接入飞书、钉钉、Telegram、Slack 仅需实现 `ChannelAdapter` 并注册。
-- **中间平台无关核心**：多机器人生命周期管理、`(botId, chatId)` 多轮会话隔离与空闲过期、同会话串行 + 跨会话并发队列、结构化 JSONL 运行日志、零外部 CDN 的本地 Web 管理台（`127.0.0.1:3456`）。
-- **右侧可插拔 Agent 执行层（`AgentRunner`）**：Phase 1 默认内置 `PiCliRunner`（调用本机 `pi --mode json` + 仓库内置安全守卫扩展 `guard-extension.ts`）；后续基于 `@earendil-works/pi-agent-core` 自研 Agent 时仅需实现约 30 行 `AgentRunner` 适配器。
+- **中间平台无关核心**：多机器人生命周期管理、`(botId, chatId)` 到项目会话的单窗口 1:1 独占逻辑绑定（支持 `/bind`、`/unbind`、`/new`）、同会话串行 + 跨会话并发队列、结构化 JSONL 运行日志、零外部 CDN 的本地 Web 管理台（`127.0.0.1:3456`）。
+- **右侧可插拔 Agent 执行层（`AgentRunner`）**：由执行器自主决定会话物理存储与列举方式；Phase 1 默认内置 `PiCliRunner`（调用本机 `pi --mode json` + 仓库内置安全守卫扩展 `guard-extension.ts`，会话隔离存放在 `<dataDir>/sessions/`，不读写 `~/.pi/agent/sessions/`）；后续基于 `@earendil-works/pi-agent-core` 自研 Agent 时仅需实现约 30 行 `AgentRunner` 适配器。
 
 ---
 
@@ -41,7 +41,7 @@ npm run dev
    - **扫码绑定**：点击「生成绑定二维码」，用企业微信手机端扫码确认，自动获取 `Bot ID + Secret`。
    - **手动填写**：也可切换「手动填写」标签页，填入企业微信后台创建的智能机器人 `Bot ID` 与 `Secret`。
 2. 填写绑定的本地项目目录（可先填入 `./examples/sample-qa-project` 并点击 **「检测目录」**）。
-3. 启用长连接后，可在单聊/群聊 `@机器人` 中直接提问，发送 `/new` 可随时重置当前会话上下文。
+3. 启用长连接后，可在单聊/群聊 `@机器人` 中直接提问；内置命令支持 `/bind` 查看并切换当前项目下的历史会话、`/unbind` 解除绑定、`/new` 开启全新对话。
 4. 点击机器人卡片上的 **「主动推送」** 或调用 `POST /api/bots/:id/send` / `im.sendMessage(...)`，即可向已互动过的单聊或群聊主动推送 Markdown/文本消息。
 
 ---
@@ -119,6 +119,9 @@ class PiAgentCoreRunner implements AgentRunner {
   async checkHealth() {
     return { ok: true, detail: "in-process pi-agent-core" };
   }
+
+  // 可选：实现 listSessions(workspaceDir) 后即可自动支持 /bind 列举与切换项目会话
+  // async listSessions(workspaceDir: string) { ... }
 
   async run(req: AgentRunRequest): Promise<AgentRunResult> {
     const startedAt = Date.now();
