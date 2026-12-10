@@ -16,7 +16,6 @@ describe("DataStore", () => {
         credentials: { botId: "b1", secret: "s1" },
         workspaceDir: tmpDir,
         permissionProfile: "readonly",
-        sessionIdleMinutes: 30,
         welcomeMessage: "欢迎",
         enabled: true,
       });
@@ -27,7 +26,6 @@ describe("DataStore", () => {
         credentials: { appId: "cli_1", appSecret: "sec_1" },
         workspaceDir: tmpDir,
         permissionProfile: "scripts",
-        sessionIdleMinutes: 45,
         welcomeMessage: "你好",
         enabled: false,
       });
@@ -265,7 +263,6 @@ describe("DataStore", () => {
       assert.equal(tree.conversations[1].sessions.length, 2);
       // Newest session first, title ignores /new reset
       assert.equal(tree.conversations[1].sessions[0].sessionId, "im-abc-g2");
-      assert.equal(tree.conversations[1].sessions[0].generation, 2);
       assert.equal(tree.conversations[1].sessions[0].title, "查一下发布文档");
       assert.equal(tree.conversations[1].sessions[0].hasReset, true);
       assert.equal(tree.conversations[1].sessions[0].turnCount, 1);
@@ -286,6 +283,27 @@ describe("DataStore", () => {
       assert.equal(msgs.length, 2);
       assert.equal(msgs[0].id, "m2");
       assert.equal(msgs[1].id, "m3");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("groups session directories by canonical workspaceDir rather than botConfigId", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-im-ws-sessions-"));
+    const wsA = path.join(tmpDir, "repo-alpha");
+    const wsB = path.join(tmpDir, "repo-beta");
+    fs.mkdirSync(wsA, { recursive: true });
+    fs.mkdirSync(wsB, { recursive: true });
+    try {
+      const store = new DataStore(path.join(tmpDir, "data"));
+      const dirA1 = store.getWorkspaceSessionDir(wsA);
+      const dirA2 = store.getWorkspaceSessionDir(`${wsA}/.`);
+      const dirB = store.getWorkspaceSessionDir(wsB);
+
+      assert.equal(dirA1, dirA2);
+      assert.notEqual(dirA1, dirB);
+      assert.ok(fs.existsSync(dirA1));
+      assert.ok(fs.existsSync(dirB));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

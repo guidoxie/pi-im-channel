@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import {
   SessionManager,
-  buildPiSessionId,
+  buildWorkspaceSessionId,
   isValidPiSessionId,
 } from "../src/runtime/session-manager.js";
 import { DataStore } from "../src/store/data-store.js";
@@ -13,9 +13,9 @@ import { DataStore } from "../src/store/data-store.js";
 describe("SessionManager", () => {
   it("generates session IDs compliant with pi --session-id constraints", () => {
     const samples = [
-      buildPiSessionId("bot_1", "user@corp.com", 1),
-      buildPiSessionId("bot:中文", "wr_group/123", 42),
-      buildPiSessionId("---", "___", 1),
+      buildWorkspaceSessionId(1_700_000_000_000),
+      buildWorkspaceSessionId(0),
+      buildWorkspaceSessionId(Date.now()),
     ];
     for (const id of samples) {
       assert.ok(isValidPiSessionId(id), `Expected valid session id: ${id}`);
@@ -25,55 +25,98 @@ describe("SessionManager", () => {
     assert.equal(isValidPiSessionId("bad/id"), false);
   });
 
-  it("reuses active session, rotates after idle timeout, and supports manual reset", () => {
+  it("maintains persistent bindings without idle timeout, enforces exclusivity, and supports unbind", () => {
     let now = 1_700_000_000_000;
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-im-session-test-"));
+    const wsA = path.join(tmpDir, "project-a");
+    const wsB = path.join(tmpDir, "project-b");
+    fs.mkdirSync(wsA, { recursive: true });
+    fs.mkdirSync(wsB, { recursive: true });
+
     try {
       const store = new DataStore(tmpDir);
       const sm = new SessionManager({ store, nowFn: () => now });
 
-      const first = sm.getOrCreateSession("bot_a", "chat_1", 30);
-      assert.equal(first.generation, 1);
+      // First message auto-creates and binds a workspace session
+      const first = sm.getOrCreateSession("bot_a", "chat_1", wsA);
       assert.equal(first.isNew, true);
-      assert.equal(first.rotated, false);
       assert.ok(isValidPiSessionId(first.sessionId));
 
-      // 10 minutes later -> still reuses generation 1
-      now += 10 * 60_000;
-      const second = sm.getOrCreateSession("bot_a", "chat_1", 30);
-      assert.equal(second.sessionId, first.sessionId);
-      assert.equal(second.generation, 1);
-      assert.equal(second.rotated, false);
+      // Even after 24 hours idle -> still stays bound to the exact same session
+      now += 24 * 60 * 60_000;
+      const stillSame = sm.getOrCreateSession("bot_a", "chat_1", wsA);
+      assert.equal(stillSame.sessionId, first.sessionId);
+      assert.equal(stillSame.isNew, false);
 
-      // 31 minutes later -> auto rotates to generation 2
-      now += 31 * 60_000;
-      const third = sm.getOrCreateSession("bot_a", "chat_1", 30);
-      assert.equal(third.generation, 2);
-      assert.equal(third.rotated, true);
-      assert.notEqual(third.sessionId, first.sessionId);
+      // Another chat on the same project cannot bind an already-occupied session
+      const occupied = sm.bindSession("bot_a", "chat_2", wsA, first.sessionId);
+      assert.equal(occupied.ok, false);
+      if (!occupied.ok) {
+        assert.equal(occupied.reason, "occupied");
+        assert.equal(occupied.occupiedBy.botConfigId, "bot_a");
+        assert.equal(occupied.occupiedBy.chatId, "chat_1");
+      }
 
-      // Manual /new reset -> rotates to generation 3
-      const reset = sm.resetSession("bot_a", "chat_1");
-      assert.equal(reset.generation, 3);
-      assert.equal(reset.rotated, true);
-      assert.notEqual(reset.sessionId, third.sessionId);
+      // Another bot on the same project also cannot bind the occupied session
+      const occupiedOtherBot = sm.bindSession("bot_b", "chat_9", wsA, first.sessionId);
+      assert.equal(occupiedOtherBot.ok, false);
+      if (!occupiedOtherBot.ok) {
+        assert.equal(occupiedOtherBot.reason, "occupied");
+      }
 
-      // Reload from disk -> preserves generation 3
+      // Re-binding the same session by the same chat reports alreadyBound
+      const rebindSelf = sm.bindSession("bot_a", "chat_1", wsA, first.sessionId);
+      assert.equal(rebindSelf.ok, true);
+      if (rebindSelf.ok) {
+        assert.equal(rebindSelf.alreadyBound, true);
+      }
+
+      // Unbinding releases the session so chat_2 can bind it
+      const unbound = sm.unbindSession("bot_a", "chat_1");
+      assert.equal(unbound.unbound, true);
+      assert.equal(unbound.previousSessionId, first.sessionId);
+      assert.equal(sm.getSession("bot_a", "chat_1"), undefined);
+
+      // Second unbind is a clean no-op
+      assert.equal(sm.unbindSession("bot_a", "chat_1").unbound, false);
+
+      const boundByChat2 = sm.bindSession("bot_a", "chat_2", wsA, first.sessionId);
+      assert.equal(boundByChat2.ok, true);
+      if (boundByChat2.ok) {
+        assert.equal(boundByChat2.alreadyBound, false);
+        assert.equal(boundByChat2.record.sessionId, first.sessionId);
+      }
+
+      // Next message in chat_1 creates a fresh distinct session
+      const freshForChat1 = sm.getOrCreateSession("bot_a", "chat_1", wsA);
+      assert.equal(freshForChat1.isNew, true);
+      assert.notEqual(freshForChat1.sessionId, first.sessionId);
+
+      // Persisted state reloads cleanly from disk
       const reloaded = new SessionManager({ store, nowFn: () => now });
-      const persisted = reloaded.getOrCreateSession("bot_a", "chat_1", 30);
-      assert.equal(persisted.generation, 3);
-      assert.equal(persisted.sessionId, reset.sessionId);
+      assert.equal(reloaded.getSession("bot_a", "chat_2", wsA)?.sessionId, first.sessionId);
+      assert.equal(
+        reloaded.getSession("bot_a", "chat_1", wsA)?.sessionId,
+        freshForChat1.sessionId
+      );
+      assert.equal(reloaded.getSession("bot_a", "chat_1", wsB), undefined);
 
-      // Rotate all sessions for bot_a only (e.g. when workspaceDir changes)
-      reloaded.getOrCreateSession("bot_a", "chat_2", 30);
-      const otherBot = reloaded.getOrCreateSession("bot_b", "chat_1", 30);
-      const count = reloaded.rotateBotSessions("bot_a");
-      assert.equal(count, 2);
+      // Snapshot cache works per chat & workspace
+      reloaded.setBindCandidates("bot_a", "chat_1", wsA, ["s-1", "s-2"]);
+      assert.deepEqual(reloaded.getBindCandidates("bot_a", "chat_1", wsA), ["s-1", "s-2"]);
+      assert.equal(reloaded.getBindCandidates("bot_a", "chat_1", wsB), undefined);
 
-      assert.equal(reloaded.getOrCreateSession("bot_a", "chat_1", 30).generation, 4);
-      assert.equal(reloaded.getOrCreateSession("bot_a", "chat_2", 30).generation, 2);
-      // Other bot unaffected
-      assert.equal(reloaded.getOrCreateSession("bot_b", "chat_1", 30).sessionId, otherBot.sessionId);
+      // Unbinding all sessions for bot_a leaves other bots untouched
+      const botBSession = reloaded.getOrCreateSession("bot_b", "chat_1", wsB);
+      const removed = reloaded.unbindBotSessions("bot_a");
+      assert.equal(removed, 2);
+      assert.equal(reloaded.getSession("bot_a", "chat_1"), undefined);
+      assert.equal(reloaded.getSession("bot_a", "chat_2"), undefined);
+      assert.equal(reloaded.getBindCandidates("bot_a", "chat_1", wsA), undefined);
+      assert.equal(
+        reloaded.getSession("bot_b", "chat_1", wsB)?.sessionId,
+        botBSession.sessionId
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

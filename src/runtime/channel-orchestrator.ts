@@ -71,11 +71,18 @@ export class ChannelOrchestrator {
           rawText: prompt,
           args: matchedCommand.args,
           sessionManager: this.sessionManager,
+          listWorkspaceSessions: async () => {
+            if (!this.runner.listSessions) {
+              return [];
+            }
+            const sessionDir = this.store.getWorkspaceSessionDir(bot.workspaceDir);
+            return await this.runner.listSessions(sessionDir);
+          },
           commands: this.commandRegistry.list(),
         });
         const activeSessionId =
           result.sessionId ??
-          this.sessionManager.getSession(bot.id, message.chatId)?.sessionId ??
+          this.sessionManager.getSession(bot.id, message.chatId, bot.workspaceDir)?.sessionId ??
           "";
         this.writeLog({
           bot,
@@ -135,8 +142,8 @@ export class ChannelOrchestrator {
     await promise;
   }
 
-  rotateBotSessions(botConfigId: string): number {
-    return this.sessionManager.rotateBotSessions(botConfigId);
+  unbindBotSessions(botConfigId: string): number {
+    return this.sessionManager.unbindBotSessions(botConfigId);
   }
 
   private async executeForBot(params: {
@@ -151,9 +158,9 @@ export class ChannelOrchestrator {
     const session = this.sessionManager.getOrCreateSession(
       bot.id,
       chatId,
-      bot.sessionIdleMinutes
+      bot.workspaceDir
     );
-    const sessionDir = this.store.getBotSessionDir(bot.id);
+    const sessionDir = this.store.getWorkspaceSessionDir(bot.workspaceDir);
     const startedAt = Date.now();
     let hasStreamedText = false;
 

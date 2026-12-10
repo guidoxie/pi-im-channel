@@ -11,7 +11,6 @@ export interface BotConfig {
   permissionProfile: PermissionProfile;
   model?: string;
   thinking?: ThinkingLevel;
-  sessionIdleMinutes: number;
   welcomeMessage: string;
   enabled: boolean;
   createdAt: string;
@@ -119,7 +118,6 @@ export interface BotRunLogSummary {
 
 export interface ConversationSessionSummary {
   sessionId: string;
-  generation?: number;
   title: string;
   turnCount: number;
   errorCount: number;
@@ -154,8 +152,9 @@ export interface BotConversationsTree {
 export interface PersistedSessionRecord {
   botConfigId: string;
   chatId: string;
-  generation: number;
+  workspaceDir: string;
   sessionId: string;
+  boundAt: number;
   lastActiveAt: number;
 }
 

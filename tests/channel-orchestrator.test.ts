@@ -9,6 +9,7 @@ import {
   buildPiCliArgs,
   createImChannel,
   formatWeComError,
+  listPiSessionsInDir,
   stripWeComMentions,
   type AgentRunRequest,
   type AgentRunResult,
@@ -98,25 +99,69 @@ class MockAdapter implements ChannelAdapter {
 class MockAgentRunner implements AgentRunner {
   readonly name = "mock-pi-agent-core";
   readonly seenSessions: string[] = [];
+  readonly seenSessionDirs: string[] = [];
   readonly seenAppendSystemPrompts: Array<string | undefined> = [];
   shouldThrow = false;
+  private tickMs = 1_700_000_000_000;
 
   async checkHealth() {
     return { ok: true, detail: "mock runner healthy" };
   }
 
+  listSessions(sessionDir: string) {
+    return listPiSessionsInDir(sessionDir);
+  }
+
   async run(req: AgentRunRequest): Promise<AgentRunResult> {
     this.seenSessions.push(req.sessionId);
+    this.seenSessionDirs.push(req.sessionDir);
     this.seenAppendSystemPrompts.push(req.appendSystemPrompt);
     if (this.shouldThrow) {
       throw new Error("simulated runner failure");
     }
     req.onToolStart?.("read", { path: "docs/faq.md" });
     req.onToolEnd?.("read", false);
+    const replyText = `回答：${req.prompt}`;
     req.onTextDelta?.("回答：", "回答：");
-    req.onTextDelta?.(req.prompt, `回答：${req.prompt}`);
+    req.onTextDelta?.(req.prompt, replyText);
+
+    // Persist a pi-compatible JSONL session transcript so /bind listing & summaries work end-to-end
+    fs.mkdirSync(req.sessionDir, { recursive: true });
+    const sessionFile = path.join(req.sessionDir, `${req.sessionId}.jsonl`);
+    this.tickMs += 60_000;
+    const tsUser = new Date(this.tickMs).toISOString();
+    this.tickMs += 1_000;
+    const tsAsst = new Date(this.tickMs).toISOString();
+    const lines: string[] = [];
+    if (!fs.existsSync(sessionFile)) {
+      lines.push(
+        JSON.stringify({
+          type: "session",
+          version: 3,
+          id: req.sessionId,
+          timestamp: tsUser,
+          cwd: req.bot.workspaceDir,
+        })
+      );
+    }
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        timestamp: tsUser,
+        message: { role: "user", content: [{ type: "text", text: req.prompt }] },
+      })
+    );
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        timestamp: tsAsst,
+        message: { role: "assistant", content: [{ type: "text", text: replyText }] },
+      })
+    );
+    fs.appendFileSync(sessionFile, lines.join("\n") + "\n", "utf8");
+
     return {
-      text: `回答：${req.prompt}`,
+      text: replyText,
       toolsUsed: ["read"],
       durationMs: 15,
       stopReason: "stop",
@@ -150,7 +195,6 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
         credentials: { appId: "app_123", appSecret: "super_secret_token_999" },
         workspaceDir: path.resolve(process.cwd(), "examples/sample-qa-project"),
         permissionProfile: "readonly",
-        sessionIdleMinutes: 30,
         welcomeMessage: "hi",
         enabled: true,
       });
@@ -171,7 +215,10 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
       assert.equal(first.failed, undefined);
       assert.ok(first.updates.some((u) => u.includes("read")));
       assert.ok(runner.seenAppendSystemPrompts[0]?.includes("/new"));
+      assert.ok(runner.seenAppendSystemPrompts[0]?.includes("/bind"));
+      assert.ok(runner.seenAppendSystemPrompts[0]?.includes("/unbind"));
       assert.equal(runner.seenAppendSystemPrompts[0]?.includes("/reset"), false);
+      assert.equal(runner.seenAppendSystemPrompts[0]?.includes("空闲超过"), false);
       assert.ok(runner.seenAppendSystemPrompts[0]?.includes("相对路径"));
 
       // 2. Follow-up reuses same sessionId
@@ -272,7 +319,6 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
         credentials: { appId: "a", appSecret: "b" },
         workspaceDir: path.resolve(process.cwd(), "examples/sample-qa-project"),
         permissionProfile: "readonly",
-        sessionIdleMinutes: 30,
         welcomeMessage: "",
         enabled: true,
       });
@@ -307,7 +353,7 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
         userId: "u1",
         text: "/whoami",
       });
-      assert.equal(whoRes.finished, "user=u1,total=3");
+      assert.equal(whoRes.finished, "user=u1,total=5");
 
       // Normal message receives all registered commands in appendSystemPrompt
       await adapter.simulateMessage({
@@ -400,7 +446,6 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
         credentials: { appId: "app_1", appSecret: "sec_1" },
         workspaceDir: path.resolve(process.cwd(), "examples/sample-qa-project"),
         permissionProfile: "readonly",
-        sessionIdleMinutes: 30,
         welcomeMessage: "",
         enabled: false,
       });
@@ -411,7 +456,6 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
         credentials: {},
         workspaceDir: path.resolve(process.cwd(), "examples/sample-qa-project"),
         permissionProfile: "readonly",
-        sessionIdleMinutes: 30,
         welcomeMessage: "",
         enabled: true,
       });
@@ -518,6 +562,267 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
     } finally {
       await app.stop();
       await webServer.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports /bind and /unbind across project sessions with local summaries and exclusivity", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-im-bind-test-"));
+    const adapter = new MockAdapter();
+    const runner = new MockAgentRunner();
+    const workspaceDir = path.resolve(process.cwd(), "examples/sample-qa-project");
+
+    const app = createImChannel({
+      adapters: [adapter],
+      runner,
+      dataDir: tmpDir,
+      streamThrottleMs: 0,
+      autoStartEnabledBots: false,
+    });
+    const webServer = createWebServer(app, { port: 0 });
+
+    try {
+      const url = await webServer.start();
+
+      // Two bots pointing at the same workspace share one project session pool
+      const botA = app.store.createBot({
+        name: "项目助手A",
+        platform: "mock-im",
+        credentials: { appId: "a", appSecret: "sa" },
+        workspaceDir,
+        permissionProfile: "readonly",
+        welcomeMessage: "",
+        enabled: true,
+      });
+      const botB = app.store.createBot({
+        name: "项目助手B",
+        platform: "mock-im",
+        credentials: { appId: "b", appSecret: "sb" },
+        workspaceDir,
+        permissionProfile: "readonly",
+        welcomeMessage: "",
+        enabled: true,
+      });
+
+      await app.channelManager.startBot(botA.id);
+      await app.channelManager.startBot(botB.id);
+
+      // /bind before any sessions exist
+      const emptyBind = await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/bind",
+      });
+      assert.ok(emptyBind.finished?.includes("暂无历史会话"));
+
+      // /unbind when not bound
+      const emptyUnbind = await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/unbind",
+      });
+      assert.ok(emptyUnbind.finished?.includes("未绑定任何会话"));
+
+      // Chat 1 creates Session 1 with 2 turns
+      await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "排查登录接口超时问题",
+      });
+      await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "请再看一下超时配置默认值",
+      });
+      const session1Id = runner.seenSessions[0];
+      assert.equal(runner.seenSessions[1], session1Id);
+
+      // /new releases Session 1, next message creates Session 2
+      await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/new",
+      });
+      await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "整理发布清单文档",
+      });
+      const session2Id = runner.seenSessions[2];
+      assert.notEqual(session2Id, session1Id);
+
+      // /bind lists sessions without showing session IDs, newest first, marks [当前]
+      const listRes = await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/bind",
+      });
+      const listText = listRes.finished ?? "";
+      assert.ok(listText.includes("当前已绑定会话：整理发布清单文档"));
+      assert.ok(listText.includes("1. 整理发布清单文档（1轮"));
+      assert.ok(listText.includes("[当前]"));
+      assert.ok(listText.includes("2. 排查登录接口超时问题（2轮"));
+      assert.equal(listText.includes(session1Id), false);
+      assert.equal(listText.includes(session2Id), false);
+
+      // Another bot on the same workspace sees Session 2 as [已占用] and is rejected when trying to bind it
+      const botBList = await adapter.simulateMessage({
+        botConfigId: botB.id,
+        platform: "mock-im",
+        chatType: "group",
+        chatId: "grp_dev",
+        userId: "bob",
+        text: "/bind",
+      });
+      assert.ok(botBList.finished?.includes("1. 整理发布清单文档"));
+      assert.ok(botBList.finished?.includes("[已占用]"));
+
+      const occupiedAttempt = await adapter.simulateMessage({
+        botConfigId: botB.id,
+        platform: "mock-im",
+        chatType: "group",
+        chatId: "grp_dev",
+        userId: "bob",
+        text: "/bind 1",
+      });
+      assert.ok(occupiedAttempt.finished?.includes("已被其他对话绑定"));
+
+      // Bot B binds free Session 1 (index 2) and receives local summary with last Q&A preview
+      const bindOk = await adapter.simulateMessage({
+        botConfigId: botB.id,
+        platform: "mock-im",
+        chatType: "group",
+        chatId: "grp_dev",
+        userId: "bob",
+        text: "/bind 2",
+      });
+      const bindOkText = bindOk.finished ?? "";
+      assert.ok(bindOkText.includes("已切换到会话：排查登录接口超时问题"));
+      assert.ok(bindOkText.includes("轮数：2 轮"));
+      assert.ok(bindOkText.includes("最近提问：请再看一下超时配置默认值"));
+      assert.ok(bindOkText.includes("最近回复：回答：请再看一下超时配置默认值"));
+
+      // Continuing conversation in Bot B uses Session 1 in the shared workspace session dir
+      await adapter.simulateMessage({
+        botConfigId: botB.id,
+        platform: "mock-im",
+        chatType: "group",
+        chatId: "grp_dev",
+        userId: "bob",
+        text: "接着排查重试次数",
+      });
+      assert.equal(runner.seenSessions[3], session1Id);
+      assert.equal(runner.seenSessionDirs[3], runner.seenSessionDirs[0]);
+
+      // Alice unbinds Session 2, then deletes Bot B via Web API -> releases Session 1 as well
+      const unbindRes = await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/unbind",
+      });
+      assert.ok(unbindRes.finished?.includes("已解除当前会话绑定"));
+
+      const delRes = await fetch(`${url}/api/bots/${botB.id}`, { method: "DELETE" });
+      assert.equal(delRes.status, 200);
+
+      // Now Alice can bind Session 1 again without conflict
+      await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/bind",
+      });
+      const rebindSession1 = await adapter.simulateMessage({
+        botConfigId: botA.id,
+        platform: "mock-im",
+        chatType: "single",
+        chatId: "alice",
+        userId: "alice",
+        text: "/bind 1",
+      });
+      assert.ok(rebindSession1.finished?.includes("已切换到会话：排查登录接口超时问题"));
+      assert.ok(rebindSession1.finished?.includes("轮数：3 轮"));
+      assert.ok(rebindSession1.finished?.includes("最近提问：接着排查重试次数"));
+    } finally {
+      await app.stop();
+      await webServer.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("parses pi JSONL session files including session_info names and skipping empty tool assistant messages", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-im-jsonl-list-"));
+    try {
+      const f1 = path.join(tmpDir, "2026-12-09T10-00-00-000Z_s-alpha.jsonl");
+      fs.writeFileSync(
+        f1,
+        [
+          JSON.stringify({
+            type: "session",
+            version: 3,
+            id: "s-alpha",
+            timestamp: "2026-12-09T10:00:00.000Z",
+            cwd: "/tmp/proj",
+          }),
+          JSON.stringify({
+            type: "session_info",
+            name: "自定义会话名称",
+            timestamp: "2026-12-09T10:01:00.000Z",
+          }),
+          JSON.stringify({
+            type: "message",
+            timestamp: "2026-12-09T10:02:00.000Z",
+            message: { role: "user", content: [{ type: "text", text: "第一轮问题" }] },
+          }),
+          JSON.stringify({
+            type: "message",
+            timestamp: "2026-12-09T10:02:10.000Z",
+            message: { role: "assistant", content: [{ type: "text", text: "第一轮最终回答" }] },
+          }),
+          JSON.stringify({
+            type: "message",
+            timestamp: "2026-12-09T10:02:20.000Z",
+            message: { role: "assistant", content: [{ type: "toolCall", name: "read" }] },
+          }),
+          "not valid json line",
+        ].join("\n") + "\n",
+        "utf8"
+      );
+
+      const list = listPiSessionsInDir(tmpDir);
+      assert.equal(list.length, 1);
+      assert.equal(list[0].sessionId, "s-alpha");
+      assert.equal(list[0].title, "自定义会话名称");
+      assert.equal(list[0].turnCount, 1);
+      assert.equal(list[0].lastUserMessage, "第一轮问题");
+      assert.equal(list[0].lastAssistantMessage, "第一轮最终回答");
+    } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

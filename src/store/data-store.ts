@@ -34,6 +34,27 @@ function sanitizeFileSegment(segment: string): string {
   return cleaned.length > 0 ? cleaned : "default";
 }
 
+export function canonicalizeWorkspaceDir(workspaceDir: string): string {
+  const resolved = path.resolve(workspaceDir.trim());
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+export function buildWorkspaceSessionDirName(workspaceDir: string): string {
+  const canonical = canonicalizeWorkspaceDir(workspaceDir);
+  const rawBase = path
+    .basename(canonical)
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  const prefix = rawBase || "workspace";
+  const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 12);
+  return `${prefix}-${hash}`;
+}
+
 function isPermissionProfile(value: unknown): value is PermissionProfile {
   return value === "readonly" || value === "scripts" || value === "workspace_rw";
 }
@@ -172,8 +193,8 @@ export class DataStore {
     fs.mkdirSync(this.sessionsDir, { recursive: true });
   }
 
-  getBotSessionDir(botConfigId: string): string {
-    const dir = path.join(this.sessionsDir, sanitizeFileSegment(botConfigId));
+  getWorkspaceSessionDir(workspaceDir: string): string {
+    const dir = path.join(this.sessionsDir, buildWorkspaceSessionDirName(workspaceDir));
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   }
@@ -218,10 +239,6 @@ export class DataStore {
         : "readonly",
       model: input.model?.trim() || undefined,
       thinking: input.thinking || undefined,
-      sessionIdleMinutes:
-        typeof input.sessionIdleMinutes === "number" && input.sessionIdleMinutes > 0
-          ? Math.floor(input.sessionIdleMinutes)
-          : 30,
       welcomeMessage: input.welcomeMessage ?? "",
       enabled: Boolean(input.enabled),
       createdAt: now,
@@ -263,10 +280,6 @@ export class DataStore {
           ? patch.model.trim() || undefined
           : existing.model,
       thinking: patch.thinking !== undefined ? patch.thinking || undefined : existing.thinking,
-      sessionIdleMinutes:
-        patch.sessionIdleMinutes !== undefined && patch.sessionIdleMinutes > 0
-          ? Math.floor(patch.sessionIdleMinutes)
-          : existing.sessionIdleMinutes,
       welcomeMessage:
         patch.welcomeMessage !== undefined ? patch.welcomeMessage : existing.welcomeMessage,
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled,
@@ -316,10 +329,6 @@ export class DataStore {
         typeof raw.thinking === "string" && raw.thinking.trim()
           ? (raw.thinking.trim() as BotConfig["thinking"])
           : undefined,
-      sessionIdleMinutes:
-        typeof raw.sessionIdleMinutes === "number" && raw.sessionIdleMinutes > 0
-          ? Math.floor(raw.sessionIdleMinutes)
-          : 30,
       welcomeMessage: typeof raw.welcomeMessage === "string" ? raw.welcomeMessage : "",
       enabled: Boolean(raw.enabled),
       createdAt: typeof raw.createdAt === "string" ? raw.createdAt : now,
@@ -603,7 +612,6 @@ export class DataStore {
 
     type SessionBucket = {
       sessionId: string;
-      generation?: number;
       firstPrompt: string;
       turnCount: number;
       errorCount: number;
@@ -680,10 +688,8 @@ export class DataStore {
       const sessionId = entry.sessionId?.trim() || "default";
       let session = peer.sessions.get(sessionId);
       if (!session) {
-        const genMatch = /-g(\d+)$/.exec(sessionId);
         session = {
           sessionId,
-          generation: genMatch ? Number(genMatch[1]) : undefined,
           firstPrompt: "",
           turnCount: 0,
           errorCount: 0,
@@ -723,7 +729,6 @@ export class DataStore {
         .sort((a, b) => (b.lastAt || "").localeCompare(a.lastAt || ""))
         .map((s) => ({
           sessionId: s.sessionId,
-          generation: s.generation,
           title: s.firstPrompt || (s.hasReset ? "新会话（暂无对话）" : "未命名会话"),
           turnCount: s.turnCount,
           errorCount: s.errorCount,

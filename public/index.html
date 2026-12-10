@@ -280,7 +280,7 @@
         </div>
 
         <!-- Advanced Options -->
-        <div class="form-row-3">
+        <div class="form-row-2">
           <div class="form-group">
             <label for="botModel">指定模型（可选）</label>
             <input type="text" id="botModel" placeholder="留空使用 pi 默认模型" />
@@ -298,15 +298,11 @@
               <option value="max">max</option>
             </select>
           </div>
-          <div class="form-group">
-            <label for="botIdleMinutes">会话空闲过期（分钟）</label>
-            <input type="number" id="botIdleMinutes" min="1" max="1440" value="30" />
-          </div>
         </div>
 
         <div class="form-group">
           <label for="botWelcome">新会话欢迎语</label>
-          <textarea id="botWelcome" rows="2" placeholder="用户首次进入单聊时自动回复的欢迎语">你好！我是本地项目助手，直接发消息即可提问；发送 /new 可开启新对话。</textarea>
+          <textarea id="botWelcome" rows="2" placeholder="用户首次进入单聊时自动回复的欢迎语">你好！我是本地项目助手，直接发消息即可提问；发送 /new 开启新对话，发送 /bind 切换项目会话。</textarea>
         </div>
 
         <label class="checkbox-inline">

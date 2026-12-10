@@ -106,7 +106,6 @@
     confirmRwCheckbox: document.getElementById("confirmRwCheckbox"),
     botModel: document.getElementById("botModel"),
     botThinking: document.getElementById("botThinking"),
-    botIdleMinutes: document.getElementById("botIdleMinutes"),
     botWelcome: document.getElementById("botWelcome"),
     botEnabled: document.getElementById("botEnabled"),
     botFormError: document.getElementById("botFormError"),
@@ -684,9 +683,7 @@
                     logSummary.singleCount
                   }条)</span></span>
                 </button>
-                <div class="bot-metric-cell" title="当前运行中 / 排队任务数，空闲超时 ${
-                  bot.sessionIdleMinutes
-                } 分钟">
+                <div class="bot-metric-cell" title="当前运行中 / 排队任务数">
                   <span class="metric-label">任务 / 活跃</span>
                   <span class="metric-value">${bot.runtimeStatus?.activeTasks ?? 0}/${
                     bot.runtimeStatus?.queuedTasks ?? 0
@@ -978,10 +975,7 @@
                   const isActive =
                     state.conv.selectedPeerKey === peer.key &&
                     state.conv.selectedSessionId === s.sessionId;
-                  const genLabel =
-                    typeof s.generation === "number"
-                      ? `会话 #${s.generation}`
-                      : `会话 ${peer.sessions.length - idx}`;
+                  const sessionLabel = `会话 ${peer.sessions.length - idx}`;
                   return `
                     <button
                       type="button"
@@ -990,7 +984,7 @@
                       data-session-id="${escapeHtml(s.sessionId)}"
                     >
                       <div class="session-item-top">
-                        <span class="session-gen-tag">${escapeHtml(genLabel)}</span>
+                        <span class="session-gen-tag">${escapeHtml(sessionLabel)}</span>
                         <span class="session-item-meta">${s.turnCount} 轮 · ${escapeHtml(
                           formatRelativeTime(s.lastAt)
                         )}</span>
@@ -1061,8 +1055,6 @@
       qaTurns.length > 0
         ? Math.round(qaTurns.reduce((sum, m) => sum + (m.durationMs || 0), 0) / qaTurns.length)
         : 0;
-    const genLabel =
-      typeof session.generation === "number" ? `会话 #${session.generation}` : "会话";
 
     els.convChatHeader.innerHTML = `
       <div class="chat-header-left">
@@ -1071,7 +1063,7 @@
           <div class="chat-header-title">${escapeHtml(peer.displayName)}</div>
           <div class="chat-header-sub">
             ${renderPeerTypeLabel(peer.chatType)}
-            <span>${escapeHtml(genLabel)}</span>
+            <span>会话</span>
             <span>·</span>
             <span title="Session ID">${escapeHtml(session.sessionId)}</span>
           </div>
@@ -1301,10 +1293,9 @@
 
     els.botModel.value = isEditing && bot.model ? bot.model : "";
     els.botThinking.value = isEditing && bot.thinking ? bot.thinking : "";
-    els.botIdleMinutes.value = isEditing ? String(bot.sessionIdleMinutes || 30) : "30";
     els.botWelcome.value = isEditing
       ? bot.welcomeMessage || ""
-      : "你好！我是本地项目助手，直接发消息即可提问；发送 /new 可开启新对话。";
+      : "你好！我是本地项目助手，直接发消息即可提问；发送 /new 开启新对话，发送 /bind 切换项目会话。";
     els.botEnabled.checked = isEditing ? Boolean(bot.enabled) : false;
 
     els.botModalBackdrop.classList.remove("hidden");
@@ -1438,7 +1429,6 @@
       permissionProfile: profile,
       model: els.botModel.value.trim(),
       thinking: els.botThinking.value,
-      sessionIdleMinutes: Number(els.botIdleMinutes.value) || 30,
       welcomeMessage: els.botWelcome.value,
       enabled: els.botEnabled.checked,
     };
@@ -1451,8 +1441,8 @@
           body: JSON.stringify(payload),
         });
         showToast(
-          res.rotatedSessions > 0
-            ? `已更新配置（工作目录变更，已自动切换 ${res.rotatedSessions} 个新会话）`
+          res.unboundSessions > 0
+            ? `已更新配置（工作目录变更，已自动解绑 ${res.unboundSessions} 个原项目会话）`
             : "已更新机器人配置"
         );
       } else {

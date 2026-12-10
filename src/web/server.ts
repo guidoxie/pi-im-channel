@@ -400,14 +400,10 @@ export class WebServer {
         permissionProfile,
         model: typeof body.model === "string" ? body.model.trim() || undefined : undefined,
         thinking: parseThinking(body.thinking),
-        sessionIdleMinutes:
-          typeof body.sessionIdleMinutes === "number" && body.sessionIdleMinutes > 0
-            ? body.sessionIdleMinutes
-            : 30,
         welcomeMessage:
           typeof body.welcomeMessage === "string"
             ? body.welcomeMessage
-            : "你好！我是本地项目助手，直接发消息即可提问；发送 /new 可开启新对话。",
+            : "你好！我是本地项目助手，直接发消息即可提问；发送 /new 开启新对话，发送 /bind 切换项目会话。",
         enabled,
       });
 
@@ -502,10 +498,6 @@ export class WebServer {
             : existing.model,
         thinking:
           body.thinking !== undefined ? parseThinking(body.thinking) : existing.thinking,
-        sessionIdleMinutes:
-          typeof body.sessionIdleMinutes === "number" && body.sessionIdleMinutes > 0
-            ? body.sessionIdleMinutes
-            : existing.sessionIdleMinutes,
         welcomeMessage:
           typeof body.welcomeMessage === "string"
             ? body.welcomeMessage
@@ -515,8 +507,8 @@ export class WebServer {
 
       const workspaceChanged =
         path.resolve(existing.workspaceDir) !== path.resolve(updated.workspaceDir);
-      const rotatedSessions = workspaceChanged
-        ? this.orchestrator.rotateBotSessions(id)
+      const unboundSessions = workspaceChanged
+        ? this.orchestrator.unbindBotSessions(id)
         : 0;
 
       const currentStatus = this.channelManager.getStatus(id);
@@ -530,7 +522,10 @@ export class WebServer {
         await this.channelManager.stopBot(id);
       }
 
-      sendJson(res, 200, { bot: this.serializeBot(updated), rotatedSessions });
+      sendJson(res, 200, {
+        bot: this.serializeBot(updated),
+        unboundSessions,
+      });
       return;
     }
 
@@ -543,6 +538,7 @@ export class WebServer {
         return;
       }
       await this.channelManager.stopBot(id);
+      this.orchestrator.unbindBotSessions(id);
       this.store.deleteBot(id);
       sendJson(res, 200, { ok: true, id });
       return;

@@ -4,10 +4,195 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PermissionProfile } from "../types.js";
 import { JsonStreamParser } from "./json-stream-parser.js";
-import type { AgentRunRequest, AgentRunResult, AgentRunner, AgentRunnerHealth } from "./types.js";
+import type {
+  AgentRunRequest,
+  AgentRunResult,
+  AgentRunner,
+  AgentRunnerHealth,
+  WorkspaceSessionSummary,
+} from "./types.js";
 
 const DEFAULT_TIMEOUT_MS = 180_000;
 const MAX_STDERR_CHARS = 8192;
+const TITLE_MAX_CHARS = 40;
+const LAST_USER_MAX_CHARS = 80;
+const LAST_ASSISTANT_MAX_CHARS = 100;
+
+function extractTextFromMessageContent(content: unknown): string {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return "";
+  }
+  const parts: string[] = [];
+  for (const item of content) {
+    if (!item || typeof item !== "object") continue;
+    const block = item as Record<string, unknown>;
+    if (block.type === "text" && typeof block.text === "string") {
+      parts.push(block.text);
+    }
+  }
+  return parts.join("\n");
+}
+
+function summarizeInline(raw: string, maxChars: number): string {
+  const compact = raw.replace(/\s+/g, " ").trim();
+  if (!compact) return "";
+  if (compact.length <= maxChars) return compact;
+  return `${compact.slice(0, maxChars)}…`;
+}
+
+function parseTimestampMs(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return raw;
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return undefined;
+}
+
+export function parsePiSessionFileSummary(filePath: string): WorkspaceSessionSummary | undefined {
+  let stat: fs.Stats;
+  let content: string;
+  try {
+    stat = fs.statSync(filePath);
+    if (!stat.isFile()) return undefined;
+    content = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return undefined;
+  }
+
+  let sessionId = "";
+  let createdAt: number | undefined;
+  let latestEntryAt: number | undefined;
+  let sessionName = "";
+  let firstUserText = "";
+  let lastUserText = "";
+  let lastAssistantText = "";
+  let turnCount = 0;
+
+  const lines = content.split("\n");
+  for (const rawLine of lines) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (!line.trim()) continue;
+
+    let entry: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(line);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      entry = parsed as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+
+    const entryTs = parseTimestampMs(entry.timestamp);
+    if (entryTs !== undefined && (latestEntryAt === undefined || entryTs > latestEntryAt)) {
+      latestEntryAt = entryTs;
+    }
+
+    if (entry.type === "session") {
+      if (typeof entry.id === "string" && entry.id.trim()) {
+        sessionId = entry.id.trim();
+      }
+      if (entryTs !== undefined && createdAt === undefined) {
+        createdAt = entryTs;
+      }
+      continue;
+    }
+
+    if (entry.type === "session_info") {
+      if (typeof entry.name === "string" && entry.name.trim()) {
+        sessionName = entry.name.trim();
+      }
+      continue;
+    }
+
+    if (entry.type === "message" && entry.message && typeof entry.message === "object") {
+      const msg = entry.message as Record<string, unknown>;
+      const role = msg.role;
+      const msgTs = parseTimestampMs(msg.timestamp);
+      if (msgTs !== undefined && (latestEntryAt === undefined || msgTs > latestEntryAt)) {
+        latestEntryAt = msgTs;
+      }
+
+      if (role === "user") {
+        turnCount += 1;
+        const text = extractTextFromMessageContent(msg.content).trim();
+        if (text) {
+          if (!firstUserText) {
+            firstUserText = text;
+          }
+          lastUserText = text;
+        }
+      } else if (role === "assistant") {
+        const text = extractTextFromMessageContent(msg.content).trim();
+        if (text) {
+          lastAssistantText = text;
+        }
+      }
+    }
+  }
+
+  if (!sessionId) {
+    return undefined;
+  }
+
+  const fallbackCreated = stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.mtimeMs;
+  const resolvedCreatedAt = createdAt ?? fallbackCreated;
+  const resolvedUpdatedAt = latestEntryAt ?? stat.mtimeMs;
+  const title =
+    summarizeInline(sessionName, TITLE_MAX_CHARS) ||
+    summarizeInline(firstUserText, TITLE_MAX_CHARS) ||
+    "未命名会话";
+
+  return {
+    sessionId,
+    title,
+    turnCount,
+    createdAt: resolvedCreatedAt,
+    updatedAt: resolvedUpdatedAt,
+    lastUserMessage: summarizeInline(lastUserText, LAST_USER_MAX_CHARS) || undefined,
+    lastAssistantMessage: summarizeInline(lastAssistantText, LAST_ASSISTANT_MAX_CHARS) || undefined,
+  };
+}
+
+export function listPiSessionsInDir(sessionDir: string): WorkspaceSessionSummary[] {
+  if (!sessionDir || !fs.existsSync(sessionDir)) {
+    return [];
+  }
+
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(sessionDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const byId = new Map<string, WorkspaceSessionSummary>();
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".jsonl")) {
+      continue;
+    }
+    const summary = parsePiSessionFileSummary(path.join(sessionDir, entry.name));
+    if (!summary) continue;
+
+    const existing = byId.get(summary.sessionId);
+    if (!existing || summary.updatedAt > existing.updatedAt) {
+      byId.set(summary.sessionId, summary);
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+    if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+    return a.sessionId.localeCompare(b.sessionId);
+  });
+}
 
 export interface PiCliRunnerOptions {
   piBinary?: string;
@@ -91,6 +276,10 @@ export class PiCliRunner implements AgentRunner {
     this.timeoutMs =
       options.timeoutMs ??
       (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : DEFAULT_TIMEOUT_MS);
+  }
+
+  listSessions(sessionDir: string): WorkspaceSessionSummary[] {
+    return listPiSessionsInDir(sessionDir);
   }
 
   async checkHealth(): Promise<AgentRunnerHealth> {
