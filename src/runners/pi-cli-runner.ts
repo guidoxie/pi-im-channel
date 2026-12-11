@@ -203,16 +203,39 @@ export interface PiCliRunnerOptions {
   timeoutMs?: number;
 }
 
+const MAX_SESSION_DIR_NAME_BYTES = 200;
+
+function truncateUtf8ByBytes(input: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(input, "utf8") <= maxBytes) {
+    return input;
+  }
+  let usedBytes = 0;
+  let result = "";
+  for (const ch of input) {
+    const chBytes = Buffer.byteLength(ch, "utf8");
+    if (usedBytes + chBytes > maxBytes) {
+      break;
+    }
+    result += ch;
+    usedBytes += chBytes;
+  }
+  return result;
+}
+
 export function buildWorkspaceSessionDirName(workspaceDir: string): string {
   const canonical = canonicalizeWorkspaceDir(workspaceDir);
-  const rawBase = path
-    .basename(canonical)
-    .replace(/[^a-zA-Z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
-  const prefix = rawBase || "workspace";
+  const stripped = canonical.replace(/^[/\\]+/, "").replace(/[/\\]+$/, "");
+  const encoded = stripped.replace(/[/\\:*?"<>|\x00-\x1f]/g, "-") || "root";
+  const candidate = `--${encoded}--`;
+  if (Buffer.byteLength(candidate, "utf8") <= MAX_SESSION_DIR_NAME_BYTES) {
+    return candidate;
+  }
+
   const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 12);
-  return `${prefix}-${hash}`;
+  const maxPrefixBytes = MAX_SESSION_DIR_NAME_BYTES - 17;
+  const truncated = truncateUtf8ByBytes(encoded, maxPrefixBytes).replace(/-+$/, "");
+  return truncated ? `--${truncated}-${hash}--` : `--${hash}--`;
 }
 
 export function resolveDefaultGuardExtensionPath(): string {

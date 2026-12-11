@@ -520,13 +520,29 @@ export class FeishuApiClient {
       `/open-apis/contact/v3/users/basic_batch?user_id_type=${encodeURIComponent(userIdType)}`,
       { user_ids: [userId] }
     );
-    const item = res.data?.users?.[0];
+    const users = res.data?.users ?? [];
+    const item =
+      users.find((u) => u.user_id === userId) ?? users.find((u) => !u.user_id);
     const candidate =
       item?.i18n_name?.zh_cn?.trim() ||
       item?.name?.trim() ||
       item?.i18n_name?.en_us?.trim() ||
       item?.i18n_name?.ja_jp?.trim();
     return candidate || undefined;
+  }
+
+  private classifyResolveError(err: unknown): ChannelNameResolveResult {
+    const detail = formatFeishuError(err);
+    if (err instanceof FeishuApiError) {
+      if (
+        err.status === 403 ||
+        (err.code !== undefined && PERMISSION_DENIED_CODES.has(err.code)) ||
+        /permission|权限|scope|visibility|not in chat|no user authority/i.test(detail)
+      ) {
+        return { status: "permission_denied", detail };
+      }
+    }
+    return { status: "error", detail };
   }
 
   async resolveEntityName(
@@ -536,38 +552,48 @@ export class FeishuApiClient {
     if (!id) {
       return { status: "unsupported", detail: "无效的 ID" };
     }
-    try {
-      if (request.kind === "group") {
+    if (request.kind === "group") {
+      try {
         const name = await this.getChatName(id);
         return { status: "ok", name };
+      } catch (err) {
+        return this.classifyResolveError(err);
       }
-      const name = await this.getUserName(id);
-      if (name) {
-        return { status: "ok", name };
-      }
-      // Feishu GET /contact/v3/users/:id returns code=0 without `name` when field-level
-      // permission `contact:user.base:readonly` is missing; try lightweight basic_batch next.
+    }
+
+    // Prefer lightweight basic_batch (`contact:user.basic_profile:readonly`), which resolves
+    // same-tenant users without hitting department visibility restrictions (code=41050).
+    let primaryErr: unknown;
+    try {
       const batchName = await this.getUserNameBasicBatch(id);
       if (batchName) {
         return { status: "ok", name: batchName };
       }
-      return {
-        status: "permission_denied",
-        detail:
-          "飞书接口未返回用户姓名（请在飞书开放平台开通 contact:user.base:readonly 或 contact:user.basic_profile:readonly 权限并发布版本）",
-      };
     } catch (err) {
-      const detail = formatFeishuError(err);
-      if (err instanceof FeishuApiError) {
-        if (
-          err.status === 403 ||
-          (err.code !== undefined && PERMISSION_DENIED_CODES.has(err.code)) ||
-          /permission|权限|scope|visibility|not in chat/i.test(detail)
-        ) {
-          return { status: "permission_denied", detail };
-        }
-      }
-      return { status: "error", detail };
+      primaryErr = err;
     }
+
+    // Fallback to GET /contact/v3/users/:id (`contact:user.base:readonly`).
+    let fallbackErr: unknown;
+    try {
+      const name = await this.getUserName(id);
+      if (name) {
+        return { status: "ok", name };
+      }
+    } catch (err) {
+      fallbackErr = err;
+    }
+
+    if (primaryErr) {
+      return this.classifyResolveError(primaryErr);
+    }
+    if (fallbackErr) {
+      return this.classifyResolveError(fallbackErr);
+    }
+    return {
+      status: "permission_denied",
+      detail:
+        "飞书接口未返回用户姓名（请在飞书开放平台开通 contact:user.basic_profile:readonly 或 contact:user.base:readonly 权限并发布版本）",
+    };
   }
 }

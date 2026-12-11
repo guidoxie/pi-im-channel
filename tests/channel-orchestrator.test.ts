@@ -8,6 +8,7 @@ import {
   PiCliRunner,
   WeComAdapter,
   buildPiCliArgs,
+  buildWorkspaceSessionDirName,
   canonicalizeWorkspaceDir,
   createImChannel,
   formatWeComError,
@@ -845,6 +846,10 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
       assert.equal(dirA1, dirA2);
       assert.notEqual(dirA1, dirB);
       assert.ok(dirA1.startsWith(sessionsRoot));
+      assert.equal(
+        path.basename(dirA1),
+        `--${canonicalizeWorkspaceDir(wsA).replace(/^[/\\]+/, "").replace(/[/\\:*?"<>|\x00-\x1f]/g, "-")}--`
+      );
       assert.deepEqual(piRunner.listSessions(wsA), []);
 
       fs.mkdirSync(dirA1, { recursive: true });
@@ -875,6 +880,35 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("formats workspace session directory names in pi native style with Unicode and long-path hash fallback", () => {
+    assert.equal(
+      buildWorkspaceSessionDirName("/Users/demo/文档/知识库"),
+      "--Users-demo-文档-知识库--"
+    );
+    assert.equal(
+      buildWorkspaceSessionDirName("/Users/demo/go/src/pi-im-channel/"),
+      "--Users-demo-go-src-pi-im-channel--"
+    );
+    assert.equal(buildWorkspaceSessionDirName("/"), "--root--");
+    assert.equal(
+      buildWorkspaceSessionDirName("/Users/demo/a:b*c?d"),
+      "--Users-demo-a-b-c-d--"
+    );
+
+    const longPrefix = "/Users/demo/" + "中文工作区目录/".repeat(15);
+    const longPathA = `${longPrefix}alpha`;
+    const longPathB = `${longPrefix}beta`;
+    const dirNameA = buildWorkspaceSessionDirName(longPathA);
+    const dirNameB = buildWorkspaceSessionDirName(longPathB);
+
+    assert.ok(dirNameA.startsWith("--Users-demo-中文工作区目录-"));
+    assert.ok(dirNameA.endsWith("--"));
+    assert.ok(Buffer.byteLength(dirNameA, "utf8") <= 200);
+    assert.ok(Buffer.byteLength(dirNameB, "utf8") <= 200);
+    assert.notEqual(dirNameA, dirNameB);
+    assert.match(dirNameA, /-[0-9a-f]{12}--$/);
   });
 
   it("blocks mutating /unbind, /new, /bind <target> while busy and serializes cross-bot access to the same session", async () => {

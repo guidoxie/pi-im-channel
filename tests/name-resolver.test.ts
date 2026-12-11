@@ -476,6 +476,74 @@ describe("Platform entity name resolution (DingTalk, Feishu, WeCom)", () => {
     });
     assert.equal(redactedDeniedRes.status, "permission_denied");
 
+    // When GET /users/:id throws 41050 (no user authority error) for a colleague outside
+    // contact visibility scope, basic_batch still resolves the name with basic_profile scope.
+    const apiColleague41050 = new FeishuApiClient({
+      appId: "cli_fs",
+      appSecret: "sec_fs",
+      apiBaseUrl: "https://open.feishu.test",
+      fetchFn: async (input) => {
+        const url = String(input);
+        if (url.includes("/tenant_access_token/internal")) {
+          return makeJsonResponse({ code: 0, tenant_access_token: "t-fs", expire: 7200 });
+        }
+        if (url.includes("/open-apis/contact/v3/users/ou_colleague")) {
+          return makeJsonResponse({ code: 41050, msg: "no user authority error" }, 400);
+        }
+        if (url.includes("/open-apis/contact/v3/users/basic_batch")) {
+          return makeJsonResponse({
+            code: 0,
+            data: {
+              users: [
+                {
+                  user_id: "ou_colleague",
+                  name: "同组织同事",
+                  i18n_name: { zh_cn: "", en_us: "", ja_jp: "" },
+                },
+              ],
+            },
+          });
+        }
+        return makeJsonResponse({ code: 404, msg: "not found" }, 404);
+      },
+    });
+    const colleagueRes = await apiColleague41050.resolveEntityName({
+      kind: "user",
+      id: "ou_colleague",
+    });
+    assert.equal(colleagueRes.status, "ok");
+    assert.equal(colleagueRes.name, "同组织同事");
+
+    // When basic_batch returns 99991672 (only contact:user.base:readonly is granted),
+    // falls back to GET /contact/v3/users/:id and still resolves the name.
+    const apiBaseOnly = new FeishuApiClient({
+      appId: "cli_fs",
+      appSecret: "sec_fs",
+      apiBaseUrl: "https://open.feishu.test",
+      fetchFn: async (input) => {
+        const url = String(input);
+        if (url.includes("/tenant_access_token/internal")) {
+          return makeJsonResponse({ code: 0, tenant_access_token: "t-fs", expire: 7200 });
+        }
+        if (url.includes("/open-apis/contact/v3/users/basic_batch")) {
+          return makeJsonResponse(
+            { code: 99991672, msg: "missing contact:user.basic_profile:readonly" },
+            400
+          );
+        }
+        if (url.includes("/open-apis/contact/v3/users/ou_base_only")) {
+          return makeJsonResponse({ code: 0, data: { user: { name: "基础权限用户" } } });
+        }
+        return makeJsonResponse({ code: 404, msg: "not found" }, 404);
+      },
+    });
+    const baseOnlyRes = await apiBaseOnly.resolveEntityName({
+      kind: "user",
+      id: "ou_base_only",
+    });
+    assert.equal(baseOnlyRes.status, "ok");
+    assert.equal(baseOnlyRes.name, "基础权限用户");
+
     // Adapter-level resolve works even without an active connection
     const adapter = new FeishuAdapter({
       apiBaseUrl: "https://open.feishu.test",
