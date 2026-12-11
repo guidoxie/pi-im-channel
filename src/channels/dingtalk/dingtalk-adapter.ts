@@ -5,6 +5,8 @@ import type {
   ChannelCallbacks,
   ChannelConnection,
   ChannelCredentialField,
+  ChannelNameResolveRequest,
+  ChannelNameResolveResult,
   ChannelQrOnboarding,
   InboundMessage,
   OutboundChatType,
@@ -31,6 +33,7 @@ const DEFAULT_CARD_CONTENT_KEY = "content";
 
 export interface DingTalkAdapterOptions {
   apiBaseUrl?: string;
+  oapiBaseUrl?: string;
   fetchFn?: DingTalkFetchFn;
   createWebSocket?: DingTalkWebSocketFactory;
   keepAliveIntervalMs?: number;
@@ -239,6 +242,7 @@ export class DingTalkAdapter implements ChannelAdapter {
       clientSecret,
       robotCode,
       apiBaseUrl: this.options.apiBaseUrl,
+      oapiBaseUrl: this.options.oapiBaseUrl,
       fetchFn: this.options.fetchFn,
     });
 
@@ -446,12 +450,18 @@ export class DingTalkAdapter implements ChannelAdapter {
         sessionWebhookExpiredTime: payload.sessionWebhookExpiredTime,
       });
 
+      const userName = payload.senderNick?.trim() || undefined;
+      const chatName =
+        chatType === "group" ? payload.conversationTitle?.trim() || undefined : undefined;
+
       const inbound: InboundMessage = {
         botConfigId: bot.id,
         platform: this.platform,
         chatType,
         chatId,
         userId,
+        ...(userName ? { userName } : {}),
+        ...(chatName ? { chatName } : {}),
         text,
         raw: payload,
       };
@@ -527,6 +537,8 @@ export class DingTalkAdapter implements ChannelAdapter {
         }
       },
 
+      resolveEntityName: (request: ChannelNameResolveRequest) => api.resolveEntityName(request),
+
       stop: () => {
         stopped = true;
         if (streamClient) {
@@ -535,5 +547,27 @@ export class DingTalkAdapter implements ChannelAdapter {
         }
       },
     };
+  }
+
+  async resolveEntityName(
+    bot: BotConfig,
+    request: ChannelNameResolveRequest
+  ): Promise<ChannelNameResolveResult> {
+    const validationErr = this.validateCredentials(bot.credentials);
+    if (validationErr) {
+      return { status: "unsupported", detail: validationErr };
+    }
+    const clientId = (bot.credentials.clientId ?? "").trim();
+    const clientSecret = (bot.credentials.clientSecret ?? "").trim();
+    const robotCode = (bot.credentials.robotCode ?? "").trim() || clientId;
+    const api = new DingTalkApiClient({
+      clientId,
+      clientSecret,
+      robotCode,
+      apiBaseUrl: this.options.apiBaseUrl,
+      oapiBaseUrl: this.options.oapiBaseUrl,
+      fetchFn: this.options.fetchFn,
+    });
+    return api.resolveEntityName(request);
   }
 }

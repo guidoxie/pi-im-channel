@@ -8,6 +8,8 @@ import type {
   BotRunLogSummary,
   ConversationPeerSummary,
   ConversationSessionSummary,
+  EntityNameRecord,
+  NameEntityKind,
   PermissionProfile,
   PersistedSessionRecord,
   RunLogChatType,
@@ -163,12 +165,15 @@ export class DataStore {
   readonly dataDir: string;
   private readonly botsFile: string;
   private readonly sessionsStateFile: string;
+  private readonly entityNamesFile: string;
   private readonly logsDir: string;
+  private entityNamesCache: Map<string, EntityNameRecord> | null = null;
 
   constructor(dataDir?: string) {
     this.dataDir = resolveDefaultDataDir(dataDir);
     this.botsFile = path.join(this.dataDir, "bots.json");
     this.sessionsStateFile = path.join(this.dataDir, "sessions-state.json");
+    this.entityNamesFile = path.join(this.dataDir, "entity-names.json");
     this.logsDir = path.join(this.dataDir, "logs");
     this.ensureDirs();
   }
@@ -277,6 +282,7 @@ export class DataStore {
       return false;
     }
     this.saveBots(next);
+    this.deleteBotEntityNames(id);
     return true;
   }
 
@@ -333,6 +339,256 @@ export class DataStore {
 
   saveSessionsState(state: Record<string, PersistedSessionRecord>): void {
     atomicWriteFileSync(this.sessionsStateFile, JSON.stringify(state, null, 2) + "\n");
+  }
+
+  // ---- Entity Names (Users & Groups Cache + Manual Aliases) ----
+
+  private makeEntityNameKey(botConfigId: string, kind: NameEntityKind, id: string): string {
+    return `${botConfigId}::${kind}::${id}`;
+  }
+
+  private loadEntityNamesMap(): Map<string, EntityNameRecord> {
+    if (this.entityNamesCache) {
+      return this.entityNamesCache;
+    }
+    const map = new Map<string, EntityNameRecord>();
+    if (fs.existsSync(this.entityNamesFile)) {
+      try {
+        const raw = fs.readFileSync(this.entityNamesFile, "utf8");
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (!item || typeof item !== "object") continue;
+            const rec = item as Partial<EntityNameRecord>;
+            if (
+              typeof rec.botConfigId !== "string" ||
+              !rec.botConfigId.trim() ||
+              (rec.kind !== "user" && rec.kind !== "group") ||
+              typeof rec.id !== "string" ||
+              !rec.id.trim()
+            ) {
+              continue;
+            }
+            const normalized: EntityNameRecord = {
+              botConfigId: rec.botConfigId,
+              kind: rec.kind,
+              id: rec.id,
+              alias: typeof rec.alias === "string" && rec.alias.trim() ? rec.alias.trim() : undefined,
+              resolvedName:
+                typeof rec.resolvedName === "string" && rec.resolvedName.trim()
+                  ? rec.resolvedName.trim()
+                  : undefined,
+              resolvedSource:
+                rec.resolvedSource === "callback" || rec.resolvedSource === "api"
+                  ? rec.resolvedSource
+                  : undefined,
+              resolvedAt: typeof rec.resolvedAt === "number" ? rec.resolvedAt : undefined,
+              expiresAt: typeof rec.expiresAt === "number" ? rec.expiresAt : undefined,
+              lastFailureStatus:
+                rec.lastFailureStatus === "permission_denied" ||
+                rec.lastFailureStatus === "unsupported" ||
+                rec.lastFailureStatus === "error"
+                  ? rec.lastFailureStatus
+                  : undefined,
+              lastFailureDetail:
+                typeof rec.lastFailureDetail === "string" ? rec.lastFailureDetail : undefined,
+              failureRetryAfter:
+                typeof rec.failureRetryAfter === "number" ? rec.failureRetryAfter : undefined,
+              updatedAt:
+                typeof rec.updatedAt === "string" ? rec.updatedAt : new Date().toISOString(),
+            };
+            map.set(
+              this.makeEntityNameKey(normalized.botConfigId, normalized.kind, normalized.id),
+              normalized
+            );
+          }
+        }
+      } catch {
+        // ignore corrupt cache file
+      }
+    }
+    this.entityNamesCache = map;
+    return map;
+  }
+
+  private saveEntityNamesMap(map: Map<string, EntityNameRecord>): void {
+    const list = [...map.values()];
+    atomicWriteFileSync(this.entityNamesFile, JSON.stringify(list, null, 2) + "\n");
+  }
+
+  getEntityNameRecord(
+    botConfigId: string,
+    kind: NameEntityKind,
+    id: string
+  ): EntityNameRecord | undefined {
+    const key = this.makeEntityNameKey(botConfigId, kind, id);
+    const rec = this.loadEntityNamesMap().get(key);
+    return rec ? { ...rec } : undefined;
+  }
+
+  listEntityNameRecords(botConfigId?: string): EntityNameRecord[] {
+    const map = this.loadEntityNamesMap();
+    const out: EntityNameRecord[] = [];
+    for (const rec of map.values()) {
+      if (botConfigId && rec.botConfigId !== botConfigId) continue;
+      out.push({ ...rec });
+    }
+    out.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+    return out;
+  }
+
+  upsertEntityNameRecord(record: EntityNameRecord): EntityNameRecord {
+    const map = this.loadEntityNamesMap();
+    const normalized: EntityNameRecord = {
+      ...record,
+      alias: record.alias?.trim() || undefined,
+      resolvedName: record.resolvedName?.trim() || undefined,
+      updatedAt: record.updatedAt || new Date().toISOString(),
+    };
+    const key = this.makeEntityNameKey(normalized.botConfigId, normalized.kind, normalized.id);
+    map.set(key, normalized);
+    this.saveEntityNamesMap(map);
+    return { ...normalized };
+  }
+
+  setEntityAlias(
+    botConfigId: string,
+    kind: NameEntityKind,
+    id: string,
+    alias: string
+  ): EntityNameRecord | null {
+    const trimmedId = id.trim();
+    if (!trimmedId) {
+      throw new Error("实体 ID 不能为空");
+    }
+    const map = this.loadEntityNamesMap();
+    const key = this.makeEntityNameKey(botConfigId, kind, trimmedId);
+    const existing = map.get(key);
+    const cleanAlias = alias.trim() || undefined;
+    const nowIso = new Date().toISOString();
+
+    if (!cleanAlias) {
+      if (!existing) {
+        return null;
+      }
+      if (!existing.resolvedName && !existing.lastFailureStatus) {
+        map.delete(key);
+        this.saveEntityNamesMap(map);
+        return null;
+      }
+      const next: EntityNameRecord = {
+        ...existing,
+        alias: undefined,
+        updatedAt: nowIso,
+      };
+      map.set(key, next);
+      this.saveEntityNamesMap(map);
+      return { ...next };
+    }
+
+    const next: EntityNameRecord = {
+      ...(existing ?? {
+        botConfigId,
+        kind,
+        id: trimmedId,
+      }),
+      alias: cleanAlias,
+      updatedAt: nowIso,
+    };
+    map.set(key, next);
+    this.saveEntityNamesMap(map);
+    return { ...next };
+  }
+
+  clearBotEntityNameFailures(botConfigId: string): number {
+    const map = this.loadEntityNamesMap();
+    let cleared = 0;
+    const nowIso = new Date().toISOString();
+
+    for (const [key, rec] of map.entries()) {
+      if (rec.botConfigId !== botConfigId) continue;
+      if (
+        rec.lastFailureStatus === undefined &&
+        rec.lastFailureDetail === undefined &&
+        rec.failureRetryAfter === undefined
+      ) {
+        continue;
+      }
+      cleared += 1;
+      if (!rec.alias && !rec.resolvedName) {
+        map.delete(key);
+      } else {
+        map.set(key, {
+          ...rec,
+          lastFailureStatus: undefined,
+          lastFailureDetail: undefined,
+          failureRetryAfter: undefined,
+          updatedAt: nowIso,
+        });
+      }
+    }
+
+    if (cleared > 0) {
+      this.saveEntityNamesMap(map);
+    }
+    return cleared;
+  }
+
+  deleteBotEntityNames(botConfigId: string): number {
+    const map = this.loadEntityNamesMap();
+    let removed = 0;
+    for (const [key, rec] of map.entries()) {
+      if (rec.botConfigId === botConfigId) {
+        map.delete(key);
+        removed += 1;
+      }
+    }
+    if (removed > 0) {
+      this.saveEntityNamesMap(map);
+    }
+    return removed;
+  }
+
+  resolveEntityDisplayName(
+    botConfigId: string,
+    kind: NameEntityKind,
+    id: string,
+    fallbackSnapshot?: string
+  ): string | undefined {
+    const trimmedId = id?.trim();
+    if (!trimmedId) {
+      return fallbackSnapshot?.trim() || undefined;
+    }
+    const rec = this.loadEntityNamesMap().get(
+      this.makeEntityNameKey(botConfigId, kind, trimmedId)
+    );
+    return rec?.alias || rec?.resolvedName || fallbackSnapshot?.trim() || undefined;
+  }
+
+  private enrichRunLogEntry(entry: RunLogEntry): RunLogEntry {
+    const resolvedUserName = this.resolveEntityDisplayName(
+      entry.botConfigId,
+      "user",
+      entry.userId,
+      entry.userName
+    );
+    const resolvedChatName =
+      entry.chatType === "group"
+        ? this.resolveEntityDisplayName(entry.botConfigId, "group", entry.chatId, entry.chatName)
+        : undefined;
+
+    if (resolvedUserName === entry.userName && resolvedChatName === entry.chatName) {
+      return entry;
+    }
+
+    const enriched: RunLogEntry = { ...entry };
+    if (resolvedUserName) {
+      enriched.userName = resolvedUserName;
+    }
+    if (resolvedChatName) {
+      enriched.chatName = resolvedChatName;
+    }
+    return enriched;
   }
 
   appendRunLog(entry: RunLogEntry): void {
@@ -394,7 +650,9 @@ export class DataStore {
 
   listRunLogs(options?: RunLogQueryOptions): RunLogEntry[] {
     const limit = options?.limit && options.limit > 0 ? options.limit : 100;
-    const entries = this.readRunLogsRaw(options?.botConfigId);
+    const entries = this.readRunLogsRaw(options?.botConfigId).map((entry) =>
+      this.enrichRunLogEntry(entry)
+    );
     const keyword = options?.keyword?.trim().toLowerCase() || "";
 
     const filtered = entries.filter((entry) => {
@@ -416,7 +674,9 @@ export class DataStore {
           entry.reply,
           entry.error,
           entry.userId,
+          entry.userName,
           entry.chatId,
+          entry.chatName,
           entry.sessionId,
           ...(entry.toolsUsed ?? []),
         ]
@@ -434,7 +694,7 @@ export class DataStore {
   }
 
   getRunLogFacets(botConfigId?: string): RunLogFacets {
-    const entries = this.readRunLogsRaw(botConfigId);
+    const entries = this.readRunLogsRaw(botConfigId).map((entry) => this.enrichRunLogEntry(entry));
 
     const counts = {
       all: entries.length,
@@ -447,6 +707,7 @@ export class DataStore {
       string,
       {
         chatId: string;
+        chatName?: string;
         botConfigIds: Set<string>;
         count: number;
         errorCount: number;
@@ -460,6 +721,7 @@ export class DataStore {
       string,
       {
         userId: string;
+        userName?: string;
         botConfigIds: Set<string>;
         count: number;
         singleCount: number;
@@ -481,6 +743,7 @@ export class DataStore {
         if (!g) {
           g = {
             chatId: chatKey,
+            chatName: entry.chatName,
             botConfigIds: new Set(),
             count: 0,
             errorCount: 0,
@@ -489,6 +752,9 @@ export class DataStore {
             lastPrompt: entry.prompt || "",
           };
           groupMap.set(chatKey, g);
+        }
+        if (!g.chatName && entry.chatName) {
+          g.chatName = entry.chatName;
         }
         g.count += 1;
         if (entry.status === "error") g.errorCount += 1;
@@ -504,6 +770,7 @@ export class DataStore {
       if (!u) {
         u = {
           userId: userKey,
+          userName: entry.userName,
           botConfigIds: new Set(),
           count: 0,
           singleCount: 0,
@@ -513,6 +780,9 @@ export class DataStore {
           lastPrompt: entry.prompt || "",
         };
         userMap.set(userKey, u);
+      }
+      if (!u.userName && entry.userName) {
+        u.userName = entry.userName;
       }
       u.count += 1;
       if (entry.chatType === "single") u.singleCount += 1;
@@ -525,6 +795,7 @@ export class DataStore {
       counts,
       groups: [...groupMap.values()].map((g) => ({
         chatId: g.chatId,
+        ...(g.chatName ? { chatName: g.chatName } : {}),
         botConfigIds: [...g.botConfigIds],
         count: g.count,
         errorCount: g.errorCount,
@@ -534,6 +805,7 @@ export class DataStore {
       })),
       users: [...userMap.values()].map((u) => ({
         userId: u.userId,
+        ...(u.userName ? { userName: u.userName } : {}),
         botConfigIds: [...u.botConfigIds],
         count: u.count,
         singleCount: u.singleCount,
@@ -569,7 +841,9 @@ export class DataStore {
     options?: { chatType?: RunLogChatType; keyword?: string }
   ): BotConversationsTree {
     // Chronological order (oldest -> newest) makes earliest title/startedAt straightforward
-    const chronological = [...this.readRunLogsRaw(botConfigId)].reverse();
+    const chronological = [...this.readRunLogsRaw(botConfigId)]
+      .reverse()
+      .map((entry) => this.enrichRunLogEntry(entry));
     const keyword = options?.keyword?.trim().toLowerCase() || "";
 
     const entryMatchesKeyword = (entry: RunLogEntry): boolean => {
@@ -579,7 +853,9 @@ export class DataStore {
         entry.reply,
         entry.error,
         entry.userId,
+        entry.userName,
         entry.chatId,
+        entry.chatName,
         entry.sessionId,
         ...(entry.toolsUsed ?? []),
       ]
@@ -604,8 +880,13 @@ export class DataStore {
       key: string;
       chatType: RunLogChatType;
       chatId: string;
+      entityKind: NameEntityKind;
+      entityId: string;
       displayName: string;
+      alias?: string;
+      resolvedName?: string;
       participants: Set<string>;
+      participantNames: Map<string, string>;
       turnCount: number;
       errorCount: number;
       lastAt: string;
@@ -620,7 +901,12 @@ export class DataStore {
       const chatType: RunLogChatType = entry.chatType === "group" ? "group" : "single";
       const chatId = entry.chatId || entry.userId || "unknown";
       const peerKey = `${chatType}:${chatId}`;
-      const displayName = chatType === "single" ? entry.userId || chatId : chatId;
+      const entityKind: NameEntityKind = chatType === "group" ? "group" : "user";
+      const nameLookupId = chatType === "single" ? entry.userId || chatId : chatId;
+      const nameRec = this.getEntityNameRecord(botConfigId, entityKind, nameLookupId);
+      const snapshotName = chatType === "group" ? entry.chatName : entry.userName;
+      const displayName =
+        nameRec?.alias || nameRec?.resolvedName || snapshotName || nameLookupId || chatId;
 
       let peer = peers.get(peerKey);
       if (!peer) {
@@ -628,8 +914,13 @@ export class DataStore {
           key: peerKey,
           chatType,
           chatId,
+          entityKind,
+          entityId: nameLookupId,
           displayName,
+          alias: nameRec?.alias,
+          resolvedName: nameRec?.resolvedName,
           participants: new Set<string>(),
+          participantNames: new Map<string, string>(),
           turnCount: 0,
           errorCount: 0,
           lastAt: entry.createdAt || "",
@@ -637,15 +928,33 @@ export class DataStore {
           peerNameMatched:
             !keyword ||
             displayName.toLowerCase().includes(keyword) ||
-            chatId.toLowerCase().includes(keyword),
+            chatId.toLowerCase().includes(keyword) ||
+            nameLookupId.toLowerCase().includes(keyword) ||
+            Boolean(nameRec?.alias && nameRec.alias.toLowerCase().includes(keyword)) ||
+            Boolean(nameRec?.resolvedName && nameRec.resolvedName.toLowerCase().includes(keyword)),
           sessions: new Map<string, SessionBucket>(),
         };
         peers.set(peerKey, peer);
+      } else if (!nameRec?.alias && !nameRec?.resolvedName && snapshotName) {
+        peer.displayName = snapshotName;
+        if (keyword && snapshotName.toLowerCase().includes(keyword)) {
+          peer.peerNameMatched = true;
+        }
       }
 
       if (entry.userId) {
         peer.participants.add(entry.userId);
-        if (keyword && entry.userId.toLowerCase().includes(keyword)) {
+        const participantDisplay =
+          this.resolveEntityDisplayName(botConfigId, "user", entry.userId, entry.userName) ||
+          entry.userId;
+        if (participantDisplay !== entry.userId) {
+          peer.participantNames.set(entry.userId, participantDisplay);
+        }
+        if (
+          keyword &&
+          (entry.userId.toLowerCase().includes(keyword) ||
+            participantDisplay.toLowerCase().includes(keyword))
+        ) {
           peer.peerNameMatched = true;
         }
       }
@@ -722,12 +1031,22 @@ export class DataStore {
       if (peer.chatType === "group") counts.group += 1;
       else counts.single += 1;
 
+      const participantNamesObj =
+        peer.participantNames.size > 0
+          ? Object.fromEntries(peer.participantNames.entries())
+          : undefined;
+
       allPeers.push({
         key: peer.key,
         chatType: peer.chatType,
         chatId: peer.chatId,
+        entityKind: peer.entityKind,
+        entityId: peer.entityId,
         displayName: peer.displayName,
+        ...(peer.alias ? { alias: peer.alias } : {}),
+        ...(peer.resolvedName ? { resolvedName: peer.resolvedName } : {}),
         participants: [...peer.participants],
+        ...(participantNamesObj ? { participantNames: participantNamesObj } : {}),
         turnCount: peer.turnCount,
         errorCount: peer.errorCount,
         lastAt: peer.lastAt,
@@ -771,7 +1090,7 @@ export class DataStore {
 
     // Chronological order (oldest -> newest) for chat timeline rendering
     matched.sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
-    return matched;
+    return matched.map((entry) => this.enrichRunLogEntry(entry));
   }
 
   inspectWorkspaceDir(dirPath: string): WorkspaceInspectResult {

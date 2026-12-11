@@ -13,6 +13,7 @@ import { PiCliRunner } from "./runners/pi-cli-runner.js";
 import type { AgentRunner } from "./runners/types.js";
 import { ChannelOrchestrator } from "./runtime/channel-orchestrator.js";
 import { ChannelCommandRegistry, type ChannelCommand } from "./runtime/commands.js";
+import { NameResolver } from "./runtime/name-resolver.js";
 import { SessionManager } from "./runtime/session-manager.js";
 import { TaskQueue } from "./runtime/task-queue.js";
 import { DataStore } from "./store/data-store.js";
@@ -33,12 +34,14 @@ export * from "./channels/feishu/api-client.js";
 export * from "./channels/feishu/qr-onboarding.js";
 export * from "./channels/feishu/feishu-adapter.js";
 export * from "./channels/wecom/wecom-adapter.js";
+export * from "./channels/wecom/contact-client.js";
 export * from "./channels/wecom/qr-onboarding.js";
 export * from "./runners/types.js";
 export * from "./runners/json-stream-parser.js";
 export * from "./runners/pi-cli-runner.js";
 export * from "./runtime/session-manager.js";
 export * from "./runtime/task-queue.js";
+export * from "./runtime/name-resolver.js";
 export * from "./runtime/channel-orchestrator.js";
 export * from "./runtime/commands.js";
 export * from "./store/data-store.js";
@@ -50,6 +53,7 @@ export interface CreateImChannelOptions {
   dataDir?: string;
   maxConcurrency?: number;
   streamThrottleMs?: number;
+  nameCacheTtlMs?: number;
   autoStartEnabledBots?: boolean;
 }
 
@@ -60,6 +64,7 @@ export interface ImChannelInstance {
   readonly runner: AgentRunner;
   readonly sessionManager: SessionManager;
   readonly taskQueue: TaskQueue;
+  readonly nameResolver: NameResolver;
   readonly orchestrator: ChannelOrchestrator;
   readonly channelManager: ChannelManager;
   sendMessage(botId: string, request: SendMessageRequest): Promise<SendMessageResult>;
@@ -95,11 +100,17 @@ export function createImChannel(options: CreateImChannelOptions = {}): ImChannel
     commandRegistry.register(cmd);
   }
 
+  const nameResolver = new NameResolver({
+    store,
+    positiveTtlMs: options.nameCacheTtlMs,
+  });
+
   const orchestrator = new ChannelOrchestrator({
     store,
     runner,
     sessionManager,
     taskQueue,
+    nameResolver,
     commandRegistry,
   });
 
@@ -110,6 +121,9 @@ export function createImChannel(options: CreateImChannelOptions = {}): ImChannel
     onMessage: (message, reply) => orchestrator.handleInboundMessage(message, reply),
   });
   channelManagerRef = channelManager;
+  nameResolver.setPlatformResolver((botId, request) =>
+    channelManager.resolveEntityName(botId, request)
+  );
 
   return {
     registry,
@@ -118,6 +132,7 @@ export function createImChannel(options: CreateImChannelOptions = {}): ImChannel
     runner,
     sessionManager,
     taskQueue,
+    nameResolver,
     orchestrator,
     channelManager,
 

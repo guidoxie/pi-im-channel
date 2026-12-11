@@ -3,6 +3,8 @@ import { createInitialRuntimeStatus, type BotConfig, type BotRuntimeStatus } fro
 import type { ChannelRegistry } from "./registry.js";
 import type {
   ChannelConnection,
+  ChannelNameResolveRequest,
+  ChannelNameResolveResult,
   InboundMessage,
   OutboundMessageType,
   ReplyStreamHandle,
@@ -390,6 +392,45 @@ export class ChannelManager {
       const msg = formatUnknownError(err);
       throw new ChannelSendError("SEND_FAILED", `主动发送消息失败：${msg}`, { cause: err });
     }
+  }
+
+  async resolveEntityName(
+    botId: string,
+    request: ChannelNameResolveRequest
+  ): Promise<ChannelNameResolveResult> {
+    const bot = this.store.getBot(botId);
+    if (!bot) {
+      return { status: "unsupported", detail: `找不到机器人配置（${botId}）` };
+    }
+
+    const connection = this.connections.get(botId);
+    if (connection && typeof connection.resolveEntityName === "function") {
+      try {
+        return await connection.resolveEntityName(request);
+      } catch (err) {
+        return {
+          status: "error",
+          detail: formatUnknownError(err),
+        };
+      }
+    }
+
+    const adapter = this.registry.get(bot.platform);
+    if (adapter && typeof adapter.resolveEntityName === "function") {
+      try {
+        return await adapter.resolveEntityName(bot, request);
+      } catch (err) {
+        return {
+          status: "error",
+          detail: formatUnknownError(err),
+        };
+      }
+    }
+
+    return {
+      status: "unsupported",
+      detail: `平台 "${adapter?.displayName ?? bot.platform}" 暂不支持自动查询名称`,
+    };
   }
 
   async stopAll(): Promise<void> {

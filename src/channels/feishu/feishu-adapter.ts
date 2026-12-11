@@ -4,6 +4,8 @@ import type {
   ChannelCallbacks,
   ChannelConnection,
   ChannelCredentialField,
+  ChannelNameResolveRequest,
+  ChannelNameResolveResult,
   ChannelQrOnboarding,
   InboundMessage,
   OutboundChatType,
@@ -597,6 +599,8 @@ export class FeishuAdapter implements ChannelAdapter {
         }
       },
 
+      resolveEntityName: (request: ChannelNameResolveRequest) => api.resolveEntityName(request),
+
       stop: () => {
         stopped = true;
         if (streamClient) {
@@ -605,5 +609,26 @@ export class FeishuAdapter implements ChannelAdapter {
         }
       },
     };
+  }
+
+  async resolveEntityName(
+    bot: BotConfig,
+    request: ChannelNameResolveRequest
+  ): Promise<ChannelNameResolveResult> {
+    const validationErr = this.validateCredentials(bot.credentials);
+    if (validationErr) {
+      return { status: "unsupported", detail: validationErr };
+    }
+    const appId = (bot.credentials.appId ?? "").trim();
+    const appSecret = (bot.credentials.appSecret ?? "").trim();
+    const apiBaseUrl =
+      this.options.apiBaseUrl ?? resolveFeishuApiBaseUrl(bot.credentials.domain);
+    const api = new FeishuApiClient({
+      appId,
+      appSecret,
+      apiBaseUrl,
+      fetchFn: this.options.fetchFn,
+    });
+    return api.resolveEntityName(request);
   }
 }

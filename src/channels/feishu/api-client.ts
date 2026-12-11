@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
-import type { OutboundMessageType } from "../types.js";
+import type {
+  ChannelNameResolveRequest,
+  ChannelNameResolveResult,
+  OutboundMessageType,
+} from "../types.js";
 import {
   FEISHU_API_BASE_URL,
   type FeishuFetchFn,
@@ -10,6 +14,7 @@ import {
 const ACCESS_TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 const INVALID_TOKEN_CODES = new Set([99991661, 99991663, 99991664, 99991668]);
+const PERMISSION_DENIED_CODES = new Set([99991672, 99991679, 41050, 41001, 40003, 232005]);
 
 export const FEISHU_STREAM_ELEMENT_ID = "content";
 
@@ -122,6 +127,17 @@ export function inferFeishuReceiveIdType(chatId: string): FeishuReceiveIdType {
   }
   if (trimmed.includes("@")) {
     return "email";
+  }
+  return "user_id";
+}
+
+export function inferFeishuUserIdType(userId: string): "open_id" | "union_id" | "user_id" {
+  const trimmed = userId.trim();
+  if (trimmed.startsWith("ou_")) {
+    return "open_id";
+  }
+  if (trimmed.startsWith("on_")) {
+    return "union_id";
   }
   return "user_id";
 }
@@ -463,5 +479,95 @@ export class FeishuApiClient {
       msgType,
       content,
     });
+  }
+
+  async getChatName(chatId: string): Promise<string | undefined> {
+    const res = await this.requestOpenApi<{
+      data?: { name?: string };
+    }>("GET", `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}`);
+    return typeof res.data?.name === "string" && res.data.name.trim()
+      ? res.data.name.trim()
+      : undefined;
+  }
+
+  async getUserName(userId: string): Promise<string | undefined> {
+    const userIdType = inferFeishuUserIdType(userId);
+    const res = await this.requestOpenApi<{
+      data?: { user?: { name?: string; en_name?: string; nickname?: string } };
+    }>(
+      "GET",
+      `/open-apis/contact/v3/users/${encodeURIComponent(userId)}?user_id_type=${encodeURIComponent(
+        userIdType
+      )}`
+    );
+    const user = res.data?.user;
+    const candidate = user?.name || user?.nickname || user?.en_name;
+    return typeof candidate === "string" && candidate.trim() ? candidate.trim() : undefined;
+  }
+
+  async getUserNameBasicBatch(userId: string): Promise<string | undefined> {
+    const userIdType = inferFeishuUserIdType(userId);
+    const res = await this.requestOpenApi<{
+      data?: {
+        users?: Array<{
+          user_id?: string;
+          name?: string;
+          i18n_name?: { zh_cn?: string; en_us?: string; ja_jp?: string };
+        }>;
+      };
+    }>(
+      "POST",
+      `/open-apis/contact/v3/users/basic_batch?user_id_type=${encodeURIComponent(userIdType)}`,
+      { user_ids: [userId] }
+    );
+    const item = res.data?.users?.[0];
+    const candidate =
+      item?.i18n_name?.zh_cn?.trim() ||
+      item?.name?.trim() ||
+      item?.i18n_name?.en_us?.trim() ||
+      item?.i18n_name?.ja_jp?.trim();
+    return candidate || undefined;
+  }
+
+  async resolveEntityName(
+    request: ChannelNameResolveRequest
+  ): Promise<ChannelNameResolveResult> {
+    const id = request.id.trim();
+    if (!id) {
+      return { status: "unsupported", detail: "无效的 ID" };
+    }
+    try {
+      if (request.kind === "group") {
+        const name = await this.getChatName(id);
+        return { status: "ok", name };
+      }
+      const name = await this.getUserName(id);
+      if (name) {
+        return { status: "ok", name };
+      }
+      // Feishu GET /contact/v3/users/:id returns code=0 without `name` when field-level
+      // permission `contact:user.base:readonly` is missing; try lightweight basic_batch next.
+      const batchName = await this.getUserNameBasicBatch(id);
+      if (batchName) {
+        return { status: "ok", name: batchName };
+      }
+      return {
+        status: "permission_denied",
+        detail:
+          "飞书接口未返回用户姓名（请在飞书开放平台开通 contact:user.base:readonly 或 contact:user.basic_profile:readonly 权限并发布版本）",
+      };
+    } catch (err) {
+      const detail = formatFeishuError(err);
+      if (err instanceof FeishuApiError) {
+        if (
+          err.status === 403 ||
+          (err.code !== undefined && PERMISSION_DENIED_CODES.has(err.code)) ||
+          /permission|权限|scope|visibility|not in chat/i.test(detail)
+        ) {
+          return { status: "permission_denied", detail };
+        }
+      }
+      return { status: "error", detail };
+    }
   }
 }

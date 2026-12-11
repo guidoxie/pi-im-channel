@@ -10,6 +10,7 @@
     chevron: `<svg class="tree-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 4 4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     tool: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.4 3.2a2.7 2.7 0 0 0-3.3 3.6L3.3 10.6a1.3 1.3 0 0 0 1.9 1.9L9 8.7a2.7 2.7 0 0 0 3.6-3.3l-1.5 1.5-1.6-.4-.4-1.6 1.3-1.7Z" stroke-linejoin="round"/></svg>`,
     copy: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/><path d="M3 10.5v-6A1.5 1.5 0 0 1 4.5 3h6" stroke-linecap="round"/></svg>`,
+    edit: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1l-7.2 7.2-2.7.6.6-2.7 7.2-7.2Z" stroke-linejoin="round"/></svg>`,
     send: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2.5 7.3 9.2M14 2.5l-4.2 11-2.5-4.3L3 6.7 14 2.5Z" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     trash: `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3.2c0-.4.3-.7.7-.7h2.6c.4 0 .7.3.7.7v1.3M4.5 4.5l.6 8.3c.05.65.58 1.2 1.24 1.2h3.32c.66 0 1.2-.55 1.24-1.2l.6-8.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   };
@@ -45,6 +46,15 @@
       sending: false,
       historyByBot: new Map(),
     },
+
+    rename: {
+      botId: null,
+      kind: "user",
+      entityId: "",
+      currentAlias: "",
+      resolvedName: "",
+      saving: false,
+    },
   };
 
   const els = {
@@ -67,6 +77,7 @@
     convModalTitle: document.getElementById("convModalTitle"),
     convBotPlatformBadge: document.getElementById("convBotPlatformBadge"),
     convModalMeta: document.getElementById("convModalMeta"),
+    btnRefreshConvNames: document.getElementById("btnRefreshConvNames"),
     btnRefreshConv: document.getElementById("btnRefreshConv"),
     btnCloseConvModal: document.getElementById("btnCloseConvModal"),
     convSearchInput: document.getElementById("convSearchInput"),
@@ -133,6 +144,21 @@
     sendHistorySection: document.getElementById("sendHistorySection"),
     sendHistoryList: document.getElementById("sendHistoryList"),
     btnSendSubmit: document.getElementById("btnSendSubmit"),
+
+    // Rename Entity Alias Modal
+    renameModalBackdrop: document.getElementById("renameModalBackdrop"),
+    renameModalTitle: document.getElementById("renameModalTitle"),
+    btnCloseRenameModal: document.getElementById("btnCloseRenameModal"),
+    btnCancelRenameModal: document.getElementById("btnCancelRenameModal"),
+    btnClearRenameAlias: document.getElementById("btnClearRenameAlias"),
+    btnSaveRenameAlias: document.getElementById("btnSaveRenameAlias"),
+    renameForm: document.getElementById("renameForm"),
+    renameKindBadge: document.getElementById("renameKindBadge"),
+    renameEntityIdText: document.getElementById("renameEntityIdText"),
+    renameResolvedRow: document.getElementById("renameResolvedRow"),
+    renameResolvedNameText: document.getElementById("renameResolvedNameText"),
+    renameAliasInput: document.getElementById("renameAliasInput"),
+    renameFormError: document.getElementById("renameFormError"),
 
     toast: document.getElementById("toast"),
   };
@@ -1012,9 +1038,11 @@
               ${renderPeerAvatar(peer)}
               <div class="tree-peer-info">
                 <div class="tree-peer-top">
-                  <span class="tree-peer-name" title="${escapeHtml(peer.displayName)}">${escapeHtml(
-                    peer.displayName
-                  )}</span>
+                  <span class="tree-peer-name" title="${escapeHtml(
+                    peer.displayName !== peer.chatId
+                      ? `${peer.displayName} (${peer.chatId})`
+                      : peer.displayName
+                  )}">${escapeHtml(peer.displayName)}</span>
                   <span class="tree-peer-time">${escapeHtml(formatRelativeTime(peer.lastAt))}</span>
                 </div>
                 <div class="tree-peer-sub">
@@ -1056,13 +1084,41 @@
         ? Math.round(qaTurns.reduce((sum, m) => sum + (m.durationMs || 0), 0) / qaTurns.length)
         : 0;
 
+    const entityKind = peer.entityKind || (peer.chatType === "group" ? "group" : "user");
+    const entityId = peer.entityId || peer.chatId;
+    const hasDistinctName = peer.displayName && peer.displayName !== entityId;
+
     els.convChatHeader.innerHTML = `
       <div class="chat-header-left">
         ${renderPeerAvatar(peer)}
         <div>
-          <div class="chat-header-title">${escapeHtml(peer.displayName)}</div>
+          <div class="chat-header-title-row">
+            <div class="chat-header-title">${escapeHtml(peer.displayName)}</div>
+            ${
+              peer.alias
+                ? `<span class="chat-name-tag" title="手动设置的备注名">备注</span>`
+                : ""
+            }
+            <button
+              type="button"
+              class="btn-inline-rename"
+              id="btnConvRenamePeer"
+              data-entity-kind="${escapeHtml(entityKind)}"
+              data-entity-id="${escapeHtml(entityId)}"
+              data-current-alias="${escapeHtml(peer.alias || "")}"
+              data-resolved-name="${escapeHtml(peer.resolvedName || "")}"
+              title="设置或清空自定义备注名"
+            >${ICONS.edit}<span>备注名</span></button>
+          </div>
           <div class="chat-header-sub">
             ${renderPeerTypeLabel(peer.chatType)}
+            ${
+              hasDistinctName
+                ? `<button type="button" class="chat-id-pill" data-copy-id="${escapeHtml(
+                    peer.chatId
+                  )}" title="点击复制原始 ID">${escapeHtml(peer.chatId)}</button>`
+                : ""
+            }
             <span>会话</span>
             <span>·</span>
             <span title="Session ID">${escapeHtml(session.sessionId)}</span>
@@ -1097,7 +1153,8 @@
     const threadHtml = messages
       .map((entry, idx) => {
         if (entry.status === "reset") {
-          const resetActor = entry.userId ? ` (${escapeHtml(entry.userId)})` : "";
+          const resetName = entry.userName || entry.userId;
+          const resetActor = resetName ? ` (${escapeHtml(resetName)})` : "";
           return `
             <div class="chat-sys-divider">
               <span class="chat-sys-pill">通过 /new 开启新会话${resetActor} · ${escapeHtml(
@@ -1107,11 +1164,23 @@
           `;
         }
 
-        const speaker = entry.userId || peer.displayName;
+        const speaker = entry.userName || entry.userId || peer.displayName;
         const userAvatarClass =
           entry.chatType === "group" ? "im-avatar-group-user" : "im-avatar-user";
         const userAvatarContent = escapeHtml(initialsFor(speaker));
         const speakerLabel = entry.chatType === "group" ? `@${speaker}` : speaker;
+        const speakerTitle =
+          entry.userId && speaker !== entry.userId
+            ? `${speaker} (${entry.userId}) — 点击可修改备注名`
+            : `${entry.userId || speaker} — 点击可设置备注名`;
+        const speakerHtml =
+          entry.userId && entry.userId !== "unknown"
+            ? `<button type="button" class="im-speaker-name im-speaker-btn" data-rename-user-id="${escapeHtml(
+                entry.userId
+              )}" data-rename-current="${escapeHtml(speaker)}" title="${escapeHtml(
+                speakerTitle
+              )}">${escapeHtml(speakerLabel)}</button>`
+            : `<span class="im-speaker-name">${escapeHtml(speakerLabel)}</span>`;
 
         const tools = summarizeTools(entry.toolsUsed);
         const toolsHtml =
@@ -1136,7 +1205,7 @@
               <div class="im-col">
                 <div class="im-meta-line">
                   <span class="im-time">${escapeHtml(formatTimeWithSeconds(entry.createdAt))}</span>
-                  <span class="im-speaker-name">${escapeHtml(speakerLabel)}</span>
+                  ${speakerHtml}
                 </div>
                 <div class="im-bubble im-bubble-user">${escapeHtml(entry.prompt)}</div>
               </div>
@@ -1219,33 +1288,78 @@
     const isEditing = Boolean(existingBot);
     const samePlatform = isEditing && existingBot.platform === channel.platform;
 
-    els.credManualPane.innerHTML = channel.credentialFields
-      .map((field) => {
-        const isPassword = field.type === "password";
-        const initialVal =
-          samePlatform && !isPassword ? existingBot.credentials?.[field.key] || "" : "";
-        const placeholder =
-          isEditing && isPassword && samePlatform
-            ? `已保存 (${existingBot.credentials?.[field.key] || "******"})，留空保持不变`
-            : field.placeholder || "";
+    const renderField = (field, { includeHint = true } = {}) => {
+      const isPassword = field.type === "password";
+      const savedVal = samePlatform ? existingBot.credentials?.[field.key] || "" : "";
+      const initialVal = samePlatform && !isPassword ? savedVal : "";
+      const placeholder =
+        isEditing && isPassword && samePlatform && savedVal
+          ? `已保存 (${savedVal})，留空保持不变`
+          : field.placeholder || "";
 
-        return `
-          <div class="form-group">
-            <label for="cred_${escapeHtml(field.key)}">${escapeHtml(field.label)}${
-              field.required ? ' <span class="req">*</span>' : ""
-            }</label>
-            <input
-              type="${isPassword ? "password" : "text"}"
-              id="cred_${escapeHtml(field.key)}"
-              data-cred-key="${escapeHtml(field.key)}"
-              value="${escapeHtml(initialVal)}"
-              placeholder="${escapeHtml(placeholder)}"
-              autocomplete="off"
-            />
+      const hintHtml =
+        includeHint && field.hint
+          ? `<p class="hint-text">${escapeHtml(field.hint)}</p>`
+          : "";
+
+      return `
+        <div class="form-group">
+          <label for="cred_${escapeHtml(field.key)}">${escapeHtml(field.label)}${
+            field.required ? ' <span class="req">*</span>' : ""
+          }</label>
+          <input
+            type="${isPassword ? "password" : "text"}"
+            id="cred_${escapeHtml(field.key)}"
+            data-cred-key="${escapeHtml(field.key)}"
+            value="${escapeHtml(initialVal)}"
+            placeholder="${escapeHtml(placeholder)}"
+            autocomplete="off"
+          />
+          ${hintHtml}
+        </div>
+      `;
+    };
+
+    const primaryFields = channel.credentialFields.filter((f) => !f.advanced);
+    const advancedFields = channel.credentialFields.filter((f) => Boolean(f.advanced));
+
+    let html = primaryFields.map((f) => renderField(f)).join("");
+    if (advancedFields.length > 0) {
+      const configuredCount = samePlatform
+        ? advancedFields.filter((f) => Boolean(existingBot.credentials?.[f.key])).length
+        : 0;
+      const badgeHtml =
+        configuredCount > 0
+          ? `<span class="cred-advanced-badge">已配置 ${configuredCount} 项</span>`
+          : `<span class="cred-advanced-muted">默认可留空</span>`;
+      const sharedHints = [
+        ...new Set(advancedFields.map((f) => (f.hint || "").trim()).filter(Boolean)),
+      ];
+      const sharedHintsHtml = sharedHints
+        .map((h) => `<p class="hint-text cred-advanced-hint">${escapeHtml(h)}</p>`)
+        .join("");
+      const gridClass =
+        advancedFields.length >= 2 ? "cred-advanced-grid" : "cred-advanced-stack";
+      html += `
+        <details class="cred-advanced-details" ${configuredCount > 0 ? "open" : ""}>
+          <summary class="cred-advanced-summary">
+            <span class="cred-advanced-left">
+              ${ICONS.chevron}
+              <span>高级选项（可选）</span>
+            </span>
+            ${badgeHtml}
+          </summary>
+          <div class="cred-advanced-body">
+            <div class="${gridClass}">
+              ${advancedFields.map((f) => renderField(f, { includeHint: false })).join("")}
+            </div>
+            ${sharedHintsHtml}
           </div>
-        `;
-      })
-      .join("");
+        </details>
+      `;
+    }
+
+    els.credManualPane.innerHTML = html;
 
     if (channel.supportsQrOnboarding) {
       els.credTabs.classList.remove("hidden");
@@ -1525,7 +1639,11 @@
         p.chatType === "group" && p.participants?.length
           ? `${p.participants.length}人 · ${p.turnCount}轮`
           : `${p.turnCount}轮`;
-      const label = `[${typeTag}] ${p.chatId} (${extra} · ${formatRelativeTime(p.lastAt)})`;
+      const namePart =
+        p.displayName && p.displayName !== p.chatId
+          ? `${p.displayName} (${p.chatId})`
+          : p.chatId;
+      const label = `[${typeTag}] ${namePart} (${extra} · ${formatRelativeTime(p.lastAt)})`;
       return `<option value="${escapeHtml(p.key)}">${escapeHtml(label)}</option>`;
     };
 
@@ -1809,10 +1927,154 @@
     }
   });
 
+  function openRenameModal(botId, kind, entityId, currentAlias, resolvedName) {
+    const kindLabel = kind === "group" ? "群聊" : "用户";
+    state.rename.botId = botId;
+    state.rename.kind = kind;
+    state.rename.entityId = entityId;
+    state.rename.currentAlias = currentAlias || "";
+    state.rename.resolvedName = resolvedName || "";
+    state.rename.saving = false;
+
+    els.renameModalTitle.textContent = `设置${kindLabel}备注名`;
+    els.renameKindBadge.textContent = kindLabel;
+    els.renameEntityIdText.textContent = entityId;
+    if (resolvedName) {
+      els.renameResolvedNameText.textContent = resolvedName;
+      els.renameResolvedRow.classList.remove("hidden");
+    } else {
+      els.renameResolvedRow.classList.add("hidden");
+      els.renameResolvedNameText.textContent = "";
+    }
+
+    els.renameAliasInput.value = currentAlias || "";
+    els.renameFormError.classList.add("hidden");
+    els.renameFormError.textContent = "";
+    els.btnClearRenameAlias.classList.toggle("hidden", !currentAlias);
+    els.btnSaveRenameAlias.disabled = false;
+    els.btnClearRenameAlias.disabled = false;
+
+    els.renameModalBackdrop.classList.remove("hidden");
+    requestAnimationFrame(() => {
+      els.renameAliasInput.focus();
+      els.renameAliasInput.select();
+    });
+  }
+
+  function closeRenameModal() {
+    state.rename.botId = null;
+    els.renameModalBackdrop.classList.add("hidden");
+  }
+
+  async function saveRenameAlias(nextAlias) {
+    const { botId, kind, entityId, saving } = state.rename;
+    if (!botId || !entityId || saving) return;
+
+    const kindLabel = kind === "group" ? "群聊" : "用户";
+    const trimmed = String(nextAlias ?? "").trim();
+
+    state.rename.saving = true;
+    els.btnSaveRenameAlias.disabled = true;
+    els.btnClearRenameAlias.disabled = true;
+    els.renameFormError.classList.add("hidden");
+
+    try {
+      const res = await apiJson(`/api/bots/${encodeURIComponent(botId)}/names`, {
+        method: "PUT",
+        body: JSON.stringify({
+          kind,
+          id: entityId,
+          alias: trimmed,
+        }),
+      });
+      closeRenameModal();
+      showToast(
+        trimmed
+          ? `已将${kindLabel}备注设为「${res.displayName}」`
+          : `已清空${kindLabel}备注，当前显示「${res.displayName}」`
+      );
+      await loadConversationTree({ autoSelectLatest: false });
+    } catch (err) {
+      els.renameFormError.textContent = `保存备注名失败：${err.message}`;
+      els.renameFormError.classList.remove("hidden");
+    } finally {
+      state.rename.saving = false;
+      els.btnSaveRenameAlias.disabled = false;
+      els.btnClearRenameAlias.disabled = false;
+    }
+  }
+
+  async function promptAndSaveEntityAlias(botId, kind, entityId, currentAlias, resolvedName) {
+    openRenameModal(botId, kind, entityId, currentAlias, resolvedName);
+    // Hydrate exact alias/resolvedName from server when opened from a group message speaker
+    if (!currentAlias && !resolvedName) {
+      try {
+        const res = await apiJson(`/api/bots/${encodeURIComponent(botId)}/names`);
+        const rec = (res.names || []).find((n) => n.kind === kind && n.id === entityId);
+        if (
+          rec &&
+          state.rename.botId === botId &&
+          state.rename.kind === kind &&
+          state.rename.entityId === entityId
+        ) {
+          if (rec.resolvedName) {
+            state.rename.resolvedName = rec.resolvedName;
+            els.renameResolvedNameText.textContent = rec.resolvedName;
+            els.renameResolvedRow.classList.remove("hidden");
+          }
+          if (rec.alias && !els.renameAliasInput.value) {
+            state.rename.currentAlias = rec.alias;
+            els.renameAliasInput.value = rec.alias;
+            els.btnClearRenameAlias.classList.remove("hidden");
+          }
+        }
+      } catch {
+        // non-fatal hydration
+      }
+    }
+  }
+
+  async function refreshConvBotNames() {
+    const botId = state.conv.botId;
+    if (!botId) return;
+    els.btnRefreshConvNames.disabled = true;
+    const labelSpan = els.btnRefreshConvNames.querySelector("span");
+    const prevText = labelSpan ? labelSpan.textContent : "";
+    if (labelSpan) labelSpan.textContent = "同步中...";
+
+    try {
+      const res = await apiJson(`/api/bots/${encodeURIComponent(botId)}/names/refresh`, {
+        method: "POST",
+        body: "{}",
+      });
+      const s = res.summary || {};
+      if (!s.total) {
+        showToast("当前暂无可同步的用户或群聊记录");
+      } else {
+        const parts = [];
+        if (s.updated > 0) parts.push(`更新 ${s.updated} 项`);
+        if (s.unchanged > 0) parts.push(`无变化 ${s.unchanged} 项`);
+        if (s.permissionDenied > 0) parts.push(`权限不足 ${s.permissionDenied} 项`);
+        if (s.unsupported > 0) parts.push(`暂不支持 API 查询 ${s.unsupported} 项`);
+        if (s.failed > 0) parts.push(`失败 ${s.failed} 项`);
+        showToast(`昵称与群名同步完成：${parts.join("，") || "已完成"}`);
+      }
+      await loadConversationTree({ autoSelectLatest: false });
+    } catch (err) {
+      showToast(`同步昵称与群名失败：${err.message}`);
+    } finally {
+      els.btnRefreshConvNames.disabled = false;
+      if (labelSpan) labelSpan.textContent = prevText || "同步昵称与群名";
+    }
+  }
+
   // Conversation Modal Events
   els.btnCloseConvModal.addEventListener("click", closeConversationModal);
   els.convModalBackdrop.addEventListener("click", (e) => {
     if (e.target === els.convModalBackdrop) closeConversationModal();
+  });
+  els.btnRefreshConvNames.addEventListener("click", () => {
+    void refreshConvBotNames();
   });
   els.btnRefreshConv.addEventListener("click", () => {
     void loadConversationTree({ autoSelectLatest: false });
@@ -1878,6 +2140,26 @@
   });
 
   els.convChatHeader.addEventListener("click", (e) => {
+    const copyIdBtn = e.target.closest("[data-copy-id]");
+    if (copyIdBtn) {
+      void copyToClipboard(copyIdBtn.dataset.copyId || "", "已复制原始 ID");
+      return;
+    }
+
+    const renameBtn = e.target.closest("#btnConvRenamePeer");
+    if (renameBtn) {
+      const botId = state.conv.botId;
+      if (!botId) return;
+      void promptAndSaveEntityAlias(
+        botId,
+        renameBtn.dataset.entityKind || "user",
+        renameBtn.dataset.entityId || "",
+        renameBtn.dataset.currentAlias || "",
+        renameBtn.dataset.resolvedName || ""
+      );
+      return;
+    }
+
     const btn = e.target.closest("#btnConvSendToPeer");
     if (!btn) return;
     const bot = getActiveConvBot();
@@ -1889,6 +2171,15 @@
   });
 
   els.convChatMessages.addEventListener("click", (e) => {
+    const speakerBtn = e.target.closest("[data-rename-user-id]");
+    if (speakerBtn) {
+      const botId = state.conv.botId;
+      if (!botId) return;
+      const userId = speakerBtn.dataset.renameUserId || "";
+      void promptAndSaveEntityAlias(botId, "user", userId, "", "");
+      return;
+    }
+
     const copyBtn = e.target.closest("[data-copy-msg-idx]");
     if (!copyBtn) return;
     const idx = Number(copyBtn.dataset.copyMsgIdx);
@@ -1911,7 +2202,9 @@
   // Escape closes top-most overlay
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    if (!els.sendModalBackdrop.classList.contains("hidden")) {
+    if (!els.renameModalBackdrop.classList.contains("hidden")) {
+      closeRenameModal();
+    } else if (!els.sendModalBackdrop.classList.contains("hidden")) {
       closeSendModal();
     } else if (!els.botModalBackdrop.classList.contains("hidden")) {
       closeBotModal();
@@ -1922,6 +2215,20 @@
       state.botsFingerprint = "";
       renderBots();
     }
+  });
+
+  // Rename Alias Modal Events
+  els.btnCloseRenameModal.addEventListener("click", closeRenameModal);
+  els.btnCancelRenameModal.addEventListener("click", closeRenameModal);
+  els.renameModalBackdrop.addEventListener("click", (e) => {
+    if (e.target === els.renameModalBackdrop) closeRenameModal();
+  });
+  els.btnClearRenameAlias.addEventListener("click", () => {
+    void saveRenameAlias("");
+  });
+  els.renameForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    void saveRenameAlias(els.renameAliasInput.value);
   });
 
   // Bot Config Modal Events

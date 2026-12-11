@@ -19,5 +19,6 @@ export function createWebServer(
     channelManager: channel.channelManager,
     orchestrator: channel.orchestrator,
     taskQueue: channel.taskQueue,
+    nameResolver: channel.nameResolver,
   });
 }

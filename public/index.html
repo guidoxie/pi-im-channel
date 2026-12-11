@@ -116,6 +116,14 @@
           </div>
         </div>
         <div class="conv-modal-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshConvNames" title="跳过 6 小时缓存，立即从 IM 平台重新拉取最新用户昵称与群聊名">
+            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="6.2" cy="5.5" r="2.2" />
+              <path d="M2.4 13c0-2 1.7-3.4 3.8-3.4 1.1 0 2.1.4 2.8 1.1" stroke-linecap="round" />
+              <path d="M13.8 10.6a2.4 2.4 0 1 1-.6-1.6M13.8 7.8v1.5h-1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>同步昵称与群名</span>
+          </button>
           <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshConv">
             <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
               <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65M13.5 2.5v2.75h-2.75" stroke-linecap="round" stroke-linejoin="round" />
@@ -414,6 +422,61 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" id="btnCancelSendModal">关闭</button>
           <button type="submit" class="btn btn-primary" id="btnSendSubmit">立即发送</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Rename Entity Alias Modal -->
+  <div id="renameModalBackdrop" class="modal-backdrop rename-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
+    <div class="modal-card rename-modal-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-eyebrow">ENTITY ALIAS</div>
+          <h3 id="renameModalTitle">设置备注名</h3>
+        </div>
+        <button type="button" class="icon-btn" id="btnCloseRenameModal" aria-label="关闭">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="m4 4 8 8M12 4l-8 8" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="renameForm" class="modal-body">
+        <div class="rename-meta-card">
+          <div class="rename-meta-row">
+            <span class="rename-meta-label">类型</span>
+            <span class="rename-meta-val" id="renameKindBadge">-</span>
+          </div>
+          <div class="rename-meta-row">
+            <span class="rename-meta-label">原始 ID</span>
+            <code class="rename-meta-code" id="renameEntityIdText">-</code>
+          </div>
+          <div class="rename-meta-row hidden" id="renameResolvedRow">
+            <span class="rename-meta-label">平台名称</span>
+            <span class="rename-meta-val" id="renameResolvedNameText">-</span>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="renameAliasInput">自定义备注名</label>
+          <input
+            type="text"
+            id="renameAliasInput"
+            placeholder="输入备注名（留空保存可清空备注，恢复为平台名称或原始 ID）"
+            autocomplete="off"
+          />
+          <p class="hint-text">手动备注优先级最高且不会过期，清空后自动回退到平台解析名或原始 ID。</p>
+        </div>
+
+        <div id="renameFormError" class="alert-error hidden"></div>
+
+        <div class="modal-footer rename-modal-footer">
+          <button type="button" class="btn btn-ghost hidden" id="btnClearRenameAlias">清空备注</button>
+          <div class="rename-footer-right">
+            <button type="button" class="btn btn-ghost" id="btnCancelRenameModal">取消</button>
+            <button type="submit" class="btn btn-primary" id="btnSaveRenameAlias">保存备注</button>
+          </div>
         </div>
       </form>
     </div>

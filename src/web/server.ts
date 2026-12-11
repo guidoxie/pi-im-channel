@@ -7,10 +7,12 @@ import type { ChannelRegistry } from "../channels/registry.js";
 import type { OutboundChatType, OutboundMessageType } from "../channels/types.js";
 import type { AgentRunner } from "../runners/types.js";
 import type { ChannelOrchestrator } from "../runtime/channel-orchestrator.js";
+import { NameResolver } from "../runtime/name-resolver.js";
 import type { TaskQueue } from "../runtime/task-queue.js";
 import type { DataStore } from "../store/data-store.js";
 import type {
   BotConfig,
+  NameEntityKind,
   PermissionProfile,
   RunLogChatType,
   RunLogStatus,
@@ -39,6 +41,7 @@ export interface WebServerOptions {
   channelManager: ChannelManager;
   orchestrator: ChannelOrchestrator;
   taskQueue: TaskQueue;
+  nameResolver?: NameResolver;
 }
 
 function resolveDefaultPublicDir(): string {
@@ -131,6 +134,7 @@ export class WebServer {
   private readonly channelManager: ChannelManager;
   private readonly orchestrator: ChannelOrchestrator;
   private readonly taskQueue: TaskQueue;
+  private readonly nameResolver: NameResolver;
 
   private server: http.Server | null = null;
   private boundPort: number;
@@ -148,6 +152,12 @@ export class WebServer {
     this.channelManager = options.channelManager;
     this.orchestrator = options.orchestrator;
     this.taskQueue = options.taskQueue;
+    this.nameResolver =
+      options.nameResolver ??
+      new NameResolver({
+        store: options.store,
+        resolveFromPlatform: (botId, req) => options.channelManager.resolveEntityName(botId, req),
+      });
   }
 
   get url(): string {
@@ -511,6 +521,13 @@ export class WebServer {
         ? this.orchestrator.unbindBotSessions(id)
         : 0;
 
+      const credentialsChanged =
+        nextPlatform !== existing.platform ||
+        JSON.stringify(existing.credentials) !== JSON.stringify(updated.credentials);
+      if (credentialsChanged) {
+        this.nameResolver.clearBotFailureCache(id);
+      }
+
       const currentStatus = this.channelManager.getStatus(id);
       if (updated.enabled) {
         try {
@@ -657,6 +674,80 @@ export class WebServer {
       const keyword = parsedUrl.searchParams.get("q") || undefined;
       const tree = this.store.getBotConversationsTree(bot.id, { chatType, keyword });
       sendJson(res, 200, tree);
+      return;
+    }
+
+    // GET /api/bots/:id/names
+    const namesMatch = pathname.match(/^\/api\/bots\/([^/]+)\/names$/);
+    if (method === "GET" && namesMatch) {
+      const id = decodeURIComponent(namesMatch[1]);
+      const bot = this.store.getBot(id);
+      if (!bot) {
+        sendJson(res, 404, { error: `机器人不存在：${id}` });
+        return;
+      }
+      sendJson(res, 200, {
+        names: this.store.listEntityNameRecords(bot.id),
+      });
+      return;
+    }
+
+    // PUT /api/bots/:id/names
+    if (method === "PUT" && namesMatch) {
+      const id = decodeURIComponent(namesMatch[1]);
+      const bot = this.store.getBot(id);
+      if (!bot) {
+        sendJson(res, 404, { error: `机器人不存在：${id}` });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const kind = body.kind === "group" || body.kind === "user" ? (body.kind as NameEntityKind) : null;
+      const entityId = typeof body.id === "string" ? body.id.trim() : "";
+      const alias = typeof body.alias === "string" ? body.alias : "";
+      if (!kind) {
+        sendJson(res, 400, { error: "参数 kind 必须是 user 或 group" });
+        return;
+      }
+      if (!entityId) {
+        sendJson(res, 400, { error: "参数 id 不能为空" });
+        return;
+      }
+      const result = this.nameResolver.setAlias(bot.id, kind, entityId, alias);
+      sendJson(res, 200, {
+        ok: true,
+        ...result,
+      });
+      return;
+    }
+
+    // POST /api/bots/:id/names/refresh
+    const namesRefreshMatch = pathname.match(/^\/api\/bots\/([^/]+)\/names\/refresh$/);
+    if (method === "POST" && namesRefreshMatch) {
+      const id = decodeURIComponent(namesRefreshMatch[1]);
+      const bot = this.store.getBot(id);
+      if (!bot) {
+        sendJson(res, 404, { error: `机器人不存在：${id}` });
+        return;
+      }
+      const body = await readJsonBody(req);
+      let explicitTargets: Array<{ kind: NameEntityKind; id: string }> | undefined;
+      if (Array.isArray(body.targets)) {
+        explicitTargets = [];
+        for (const item of body.targets) {
+          if (!item || typeof item !== "object") continue;
+          const rec = item as Record<string, unknown>;
+          const kind = rec.kind === "group" || rec.kind === "user" ? (rec.kind as NameEntityKind) : null;
+          const targetId = typeof rec.id === "string" ? rec.id.trim() : "";
+          if (kind && targetId) {
+            explicitTargets.push({ kind, id: targetId });
+          }
+        }
+      }
+      const summary = await this.nameResolver.refreshBotEntities(bot.id, explicitTargets);
+      sendJson(res, 200, {
+        ok: true,
+        summary,
+      });
       return;
     }
 

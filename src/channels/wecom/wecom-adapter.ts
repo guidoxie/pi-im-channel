@@ -11,12 +11,20 @@ import type {
   ChannelCallbacks,
   ChannelConnection,
   ChannelCredentialField,
+  ChannelNameResolveRequest,
+  ChannelNameResolveResult,
   InboundMessage,
   OutboundMessage,
   OutboundMessageTarget,
   ReplyStreamHandle,
 } from "../types.js";
+import { WeComContactClient, type WeComFetchFn } from "./contact-client.js";
 import { WeComQrOnboarding } from "./qr-onboarding.js";
+
+export interface WeComAdapterOptions {
+  contactApiBaseUrl?: string;
+  fetchFn?: WeComFetchFn;
+}
 
 const WECOM_MAX_STREAM_BYTES = 20000;
 const DEDUP_CACHE_LIMIT = 500;
@@ -113,9 +121,46 @@ export class WeComAdapter implements ChannelAdapter {
       required: true,
       placeholder: "企业微信智能机器人 Secret",
     },
+    {
+      key: "corpId",
+      label: "企业 CorpID",
+      type: "text",
+      required: false,
+      advanced: true,
+      placeholder: "「我的企业」底部 CorpID",
+    },
+    {
+      key: "corpSecret",
+      label: "自建应用 Secret",
+      type: "password",
+      required: false,
+      advanced: true,
+      placeholder: "自建应用 Secret",
+      hint: "用于自动查用户名，需在自建应用配置「可见范围」与「企业可信 IP」（否则报 60020）；本地动态 IP 建议留空，直接用会话「备注名」。",
+    },
   ];
   readonly qrOnboarding = new WeComQrOnboarding();
   readonly supportsProactiveSend = true;
+
+  private readonly options: WeComAdapterOptions;
+
+  constructor(options: WeComAdapterOptions = {}) {
+    this.options = options;
+  }
+
+  private createContactClient(credentials: Record<string, string>): WeComContactClient | null {
+    const corpId = (credentials.corpId ?? "").trim();
+    const corpSecret = (credentials.corpSecret ?? "").trim();
+    if (!corpId || !corpSecret) {
+      return null;
+    }
+    return new WeComContactClient({
+      corpId,
+      corpSecret,
+      apiBaseUrl: this.options.contactApiBaseUrl,
+      fetchFn: this.options.fetchFn,
+    });
+  }
 
   validateCredentials(credentials: Record<string, string>): string | null {
     const botId = (credentials.botId ?? "").trim();
@@ -126,12 +171,18 @@ export class WeComAdapter implements ChannelAdapter {
     if (!secret) {
       return "请填写企业微信 Secret";
     }
+    const corpId = (credentials.corpId ?? "").trim();
+    const corpSecret = (credentials.corpSecret ?? "").trim();
+    if (corpId && !corpSecret) {
+      return "填写了企业 CorpID，请同时填写自建应用 Secret（或将 CorpID 留空）";
+    }
     return null;
   }
 
   createConnection(bot: BotConfig, callbacks: ChannelCallbacks): ChannelConnection {
     const botId = (bot.credentials.botId ?? "").trim();
     const secret = (bot.credentials.secret ?? "").trim();
+    const contactClient = this.createContactClient(bot.credentials);
 
     let client: WSClient | null = null;
     let stopped = false;
@@ -275,6 +326,24 @@ export class WeComAdapter implements ChannelAdapter {
         }
       },
 
+      resolveEntityName: async (
+        request: ChannelNameResolveRequest
+      ): Promise<ChannelNameResolveResult> => {
+        if (request.kind === "group") {
+          return {
+            status: "unsupported",
+            detail: "企业微信不支持通过 API 查询普通群名称，请在控制台手动设置备注名",
+          };
+        }
+        if (!contactClient) {
+          return {
+            status: "unsupported",
+            detail: "未配置企业微信自建应用 CorpID / Secret，可在机器人配置中补充或在控制台手动备注",
+          };
+        }
+        return contactClient.resolveEntityName(request);
+      },
+
       stop: () => {
         stopped = true;
         if (client) {
@@ -288,5 +357,25 @@ export class WeComAdapter implements ChannelAdapter {
         }
       },
     };
+  }
+
+  async resolveEntityName(
+    bot: BotConfig,
+    request: ChannelNameResolveRequest
+  ): Promise<ChannelNameResolveResult> {
+    if (request.kind === "group") {
+      return {
+        status: "unsupported",
+        detail: "企业微信不支持通过 API 查询普通群名称，请在控制台手动设置备注名",
+      };
+    }
+    const contactClient = this.createContactClient(bot.credentials);
+    if (!contactClient) {
+      return {
+        status: "unsupported",
+        detail: "未配置企业微信自建应用 CorpID / Secret，可在机器人配置中补充或在控制台手动备注",
+      };
+    }
+    return contactClient.resolveEntityName(request);
   }
 }

@@ -46,6 +46,25 @@ export type RunLogSource = "im";
 export type RunLogChatType = "single" | "group";
 export type RunLogStatus = "ok" | "error" | "reset";
 
+export type NameEntityKind = "user" | "group";
+export type NameResolveSource = "callback" | "api";
+export type NameResolveFailureStatus = "permission_denied" | "unsupported" | "error";
+
+export interface EntityNameRecord {
+  botConfigId: string;
+  kind: NameEntityKind;
+  id: string;
+  alias?: string;
+  resolvedName?: string;
+  resolvedSource?: NameResolveSource;
+  resolvedAt?: number;
+  expiresAt?: number;
+  lastFailureStatus?: NameResolveFailureStatus;
+  lastFailureDetail?: string;
+  failureRetryAfter?: number;
+  updatedAt: string;
+}
+
 export interface RunLogEntry {
   id: string;
   botConfigId: string;
@@ -53,7 +72,9 @@ export interface RunLogEntry {
   source: RunLogSource;
   chatType: RunLogChatType;
   chatId: string;
+  chatName?: string;
   userId: string;
+  userName?: string;
   sessionId: string;
   prompt: string;
   reply: string;
@@ -76,6 +97,7 @@ export interface RunLogQueryOptions {
 
 export interface RunLogGroupFacet {
   chatId: string;
+  chatName?: string;
   botConfigIds: string[];
   count: number;
   errorCount: number;
@@ -86,6 +108,7 @@ export interface RunLogGroupFacet {
 
 export interface RunLogUserFacet {
   userId: string;
+  userName?: string;
   botConfigIds: string[];
   count: number;
   singleCount: number;
@@ -130,8 +153,13 @@ export interface ConversationPeerSummary {
   key: string;
   chatType: RunLogChatType;
   chatId: string;
+  entityKind: NameEntityKind;
+  entityId: string;
   displayName: string;
+  alias?: string;
+  resolvedName?: string;
   participants: string[];
+  participantNames?: Record<string, string>;
   turnCount: number;
   errorCount: number;
   lastAt: string;

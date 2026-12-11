@@ -1,4 +1,5 @@
 export const DINGTALK_API_BASE_URL = "https://api.dingtalk.com";
+export const DINGTALK_OAPI_BASE_URL = "https://oapi.dingtalk.com";
 export const DINGTALK_TOPIC_ROBOT = "/v1.0/im/bot/messages/get";
 
 export interface DingTalkStreamHeaders {

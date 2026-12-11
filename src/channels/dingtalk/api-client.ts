@@ -1,7 +1,13 @@
 import crypto from "node:crypto";
-import type { OutboundChatType, OutboundMessageType } from "../types.js";
+import type {
+  ChannelNameResolveRequest,
+  ChannelNameResolveResult,
+  OutboundChatType,
+  OutboundMessageType,
+} from "../types.js";
 import {
   DINGTALK_API_BASE_URL,
+  DINGTALK_OAPI_BASE_URL,
   type DingTalkAccessTokenResponse,
   type DingTalkAiCardFlowStatus,
   type DingTalkFetchFn,
@@ -9,12 +15,15 @@ import {
 
 const ACCESS_TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+const LEGACY_INVALID_TOKEN_ERRCODES = new Set([40014, 41001, 42001]);
+const LEGACY_PERMISSION_ERRCODES = new Set([60011, 60020, 50004, 400015, 88]);
 
 export interface DingTalkApiClientOptions {
   clientId: string;
   clientSecret: string;
   robotCode?: string;
   apiBaseUrl?: string;
+  oapiBaseUrl?: string;
   requestTimeoutMs?: number;
   fetchFn?: DingTalkFetchFn;
 }
@@ -136,6 +145,7 @@ export class DingTalkApiClient {
   readonly robotCode: string;
   private readonly clientSecret: string;
   private readonly apiBaseUrl: string;
+  private readonly oapiBaseUrl: string;
   private readonly requestTimeoutMs: number;
   private readonly fetchFn: DingTalkFetchFn;
 
@@ -147,6 +157,7 @@ export class DingTalkApiClient {
     this.clientSecret = options.clientSecret.trim();
     this.robotCode = (options.robotCode ?? "").trim() || this.clientId;
     this.apiBaseUrl = (options.apiBaseUrl ?? DINGTALK_API_BASE_URL).replace(/\/+$/, "");
+    this.oapiBaseUrl = (options.oapiBaseUrl ?? DINGTALK_OAPI_BASE_URL).replace(/\/+$/, "");
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.fetchFn = options.fetchFn ?? fetch;
   }
@@ -419,5 +430,127 @@ export class DingTalkApiClient {
         },
       },
     });
+  }
+
+  private async requestLegacyOapi<T = Record<string, unknown>>(
+    endpointPath: string,
+    payload: Record<string, unknown>,
+    retryOnAuthError = true
+  ): Promise<T> {
+    const accessToken = await this.getAccessToken(false);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+
+    try {
+      const sep = endpointPath.includes("?") ? "&" : "?";
+      const response = await this.fetchFn(
+        `${this.oapiBaseUrl}${endpointPath}${sep}access_token=${encodeURIComponent(accessToken)}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            Accept: "application/json",
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        }
+      );
+
+      const bodyText = await response.text();
+      const parsed = parseJsonSafe(bodyText);
+      const errcode = typeof parsed?.errcode === "number" ? parsed.errcode : undefined;
+
+      if (!response.ok || (errcode !== undefined && errcode !== 0)) {
+        if (
+          retryOnAuthError &&
+          (response.status === 401 ||
+            (errcode !== undefined && LEGACY_INVALID_TOKEN_ERRCODES.has(errcode)))
+        ) {
+          this.invalidateToken();
+          return this.requestLegacyOapi<T>(endpointPath, payload, false);
+        }
+
+        const errmsg =
+          typeof parsed?.errmsg === "string" && parsed.errmsg.trim()
+            ? parsed.errmsg.trim()
+            : typeof parsed?.message === "string" && parsed.message.trim()
+              ? parsed.message.trim()
+              : bodyText.trim() || "未知错误";
+
+        throw new DingTalkApiError(
+          `钉钉 OAPI 请求失败（POST ${endpointPath} HTTP ${response.status}${
+            errcode !== undefined ? ` errcode=${errcode}` : ""
+          }）：${errmsg}`,
+          { status: response.status, errcode }
+        );
+      }
+
+      return (parsed ?? {}) as T;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async getUserName(userId: string): Promise<string | undefined> {
+    const res = await this.requestLegacyOapi<{
+      result?: { name?: string };
+    }>("/topapi/v2/user/get", {
+      userid: userId,
+      language: "zh_CN",
+    });
+    return typeof res.result?.name === "string" && res.result.name.trim()
+      ? res.result.name.trim()
+      : undefined;
+  }
+
+  async getSceneGroupName(openConversationId: string): Promise<string | undefined> {
+    const res = await this.requestLegacyOapi<{
+      result?: { title?: string };
+    }>("/topapi/im/chat/scenegroup/get", {
+      open_conversation_id: openConversationId,
+    });
+    return typeof res.result?.title === "string" && res.result.title.trim()
+      ? res.result.title.trim()
+      : undefined;
+  }
+
+  async resolveEntityName(
+    request: ChannelNameResolveRequest
+  ): Promise<ChannelNameResolveResult> {
+    const id = request.id.trim();
+    if (!id) {
+      return { status: "unsupported", detail: "无效的 ID" };
+    }
+    try {
+      if (request.kind === "user") {
+        const name = await this.getUserName(id);
+        return { status: "ok", name };
+      }
+      const name = await this.getSceneGroupName(id);
+      return { status: "ok", name };
+    } catch (err) {
+      const detail = formatDingTalkError(err);
+      if (err instanceof DingTalkApiError) {
+        if (
+          err.status === 403 ||
+          (err.errcode !== undefined && LEGACY_PERMISSION_ERRCODES.has(err.errcode)) ||
+          /权限|permission|forbidden|not authorized/i.test(detail)
+        ) {
+          return { status: "permission_denied", detail };
+        }
+        if (
+          request.kind === "group" &&
+          (err.errcode === 300001 ||
+            err.errcode === 400002 ||
+            /场景群|scenegroup|not exist|不存在/i.test(detail))
+        ) {
+          return {
+            status: "unsupported",
+            detail: "非钉钉场景群，普通群名称将从消息回调自动获取或手动备注",
+          };
+        }
+      }
+      return { status: "error", detail };
+    }
   }
 }

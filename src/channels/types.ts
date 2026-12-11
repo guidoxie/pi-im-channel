@@ -6,6 +6,8 @@ export interface ChannelCredentialField {
   type: "text" | "password";
   required: boolean;
   placeholder?: string;
+  hint?: string;
+  advanced?: boolean;
 }
 
 export interface InboundMessage {
@@ -14,8 +16,25 @@ export interface InboundMessage {
   chatType: "single" | "group";
   chatId: string;
   userId: string;
+  userName?: string;
+  chatName?: string;
   text: string;
   raw?: unknown;
+}
+
+export type ChannelEntityKind = "user" | "group";
+
+export interface ChannelNameResolveRequest {
+  kind: ChannelEntityKind;
+  id: string;
+}
+
+export type ChannelNameResolveStatus = "ok" | "permission_denied" | "unsupported" | "error";
+
+export interface ChannelNameResolveResult {
+  name?: string;
+  status: ChannelNameResolveStatus;
+  detail?: string;
 }
 
 export interface ReplyStreamHandle {
@@ -67,6 +86,7 @@ export interface ChannelConnection {
     target: OutboundMessageTarget,
     message: OutboundMessage
   ): Promise<{ raw?: unknown } | void> | void;
+  resolveEntityName?(request: ChannelNameResolveRequest): Promise<ChannelNameResolveResult>;
 }
 
 export interface ChannelQrGenerateResult {
@@ -103,4 +123,8 @@ export interface ChannelAdapter {
   readonly supportsProactiveSend?: boolean;
   validateCredentials(credentials: Record<string, string>): string | null;
   createConnection(bot: BotConfig, callbacks: ChannelCallbacks): ChannelConnection;
+  resolveEntityName?(
+    bot: BotConfig,
+    request: ChannelNameResolveRequest
+  ): Promise<ChannelNameResolveResult>;
 }

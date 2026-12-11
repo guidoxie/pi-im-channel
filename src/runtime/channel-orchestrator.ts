@@ -4,6 +4,7 @@ import type { AgentRunner } from "../runners/types.js";
 import { canonicalizeWorkspaceDir, type DataStore } from "../store/data-store.js";
 import type { BotConfig, RunLogEntry, RunLogStatus } from "../types.js";
 import { ChannelCommandRegistry, type ChannelCommand } from "./commands.js";
+import type { NameResolver } from "./name-resolver.js";
 import type { SessionManager } from "./session-manager.js";
 import type { TaskQueue } from "./task-queue.js";
 
@@ -12,6 +13,7 @@ export interface ChannelOrchestratorOptions {
   runner: AgentRunner;
   sessionManager: SessionManager;
   taskQueue: TaskQueue;
+  nameResolver?: NameResolver;
   commandRegistry?: ChannelCommandRegistry;
   extraCommands?: ChannelCommand[];
 }
@@ -21,6 +23,7 @@ export class ChannelOrchestrator {
   private readonly runner: AgentRunner;
   private readonly sessionManager: SessionManager;
   private readonly taskQueue: TaskQueue;
+  private readonly nameResolver?: NameResolver;
   readonly commandRegistry: ChannelCommandRegistry;
 
   constructor(options: ChannelOrchestratorOptions) {
@@ -28,6 +31,7 @@ export class ChannelOrchestrator {
     this.runner = options.runner;
     this.sessionManager = options.sessionManager;
     this.taskQueue = options.taskQueue;
+    this.nameResolver = options.nameResolver;
     this.commandRegistry = options.commandRegistry ?? new ChannelCommandRegistry();
     for (const cmd of options.extraCommands ?? []) {
       this.commandRegistry.register(cmd);
@@ -51,6 +55,9 @@ export class ChannelOrchestrator {
       await reply.fail(`找不到机器人配置（${message.botConfigId}）`);
       return;
     }
+
+    // Record callback-provided names immediately and trigger non-blocking SWR API lookup if missing/expired
+    this.nameResolver?.observeInboundMessage(message);
 
     const prompt = message.text.trim();
     if (!prompt) {
@@ -116,7 +123,9 @@ export class ChannelOrchestrator {
           source: "im",
           chatType: message.chatType,
           chatId: message.chatId,
+          chatName: message.chatName,
           userId: message.userId,
+          userName: message.userName,
           sessionId: activeSessionId,
           prompt,
           reply: result.reply,
@@ -132,7 +141,9 @@ export class ChannelOrchestrator {
           source: "im",
           chatType: message.chatType,
           chatId: message.chatId,
+          chatName: message.chatName,
           userId: message.userId,
+          userName: message.userName,
           sessionId: this.sessionManager.getSession(bot.id, message.chatId)?.sessionId ?? "",
           prompt,
           reply: "",
@@ -163,7 +174,9 @@ export class ChannelOrchestrator {
           bot,
           chatType: message.chatType,
           chatId: message.chatId,
+          chatName: message.chatName,
           userId: message.userId,
+          userName: message.userName,
           sessionId: session.sessionId,
           prompt,
           reply,
@@ -187,12 +200,14 @@ export class ChannelOrchestrator {
     bot: BotConfig;
     chatType: "single" | "group";
     chatId: string;
+    chatName?: string;
     userId: string;
+    userName?: string;
     sessionId: string;
     prompt: string;
     reply: ReplyStreamHandle;
   }): Promise<void> {
-    const { bot, chatType, chatId, userId, sessionId, prompt, reply } = params;
+    const { bot, chatType, chatId, chatName, userId, userName, sessionId, prompt, reply } = params;
     const startedAt = Date.now();
     let hasStreamedText = false;
 
@@ -228,7 +243,9 @@ export class ChannelOrchestrator {
         source: "im",
         chatType,
         chatId,
+        chatName,
         userId,
+        userName,
         sessionId,
         prompt,
         reply: finalText,
@@ -245,7 +262,9 @@ export class ChannelOrchestrator {
         source: "im",
         chatType,
         chatId,
+        chatName,
         userId,
+        userName,
         sessionId,
         prompt,
         reply: "",
@@ -264,7 +283,9 @@ export class ChannelOrchestrator {
     source: "im";
     chatType: "single" | "group";
     chatId: string;
+    chatName?: string;
     userId: string;
+    userName?: string;
     sessionId: string;
     prompt: string;
     reply: string;
@@ -273,6 +294,22 @@ export class ChannelOrchestrator {
     status: RunLogStatus;
     error?: string;
   }): void {
+    const resolvedUserName = this.store.resolveEntityDisplayName(
+      params.bot.id,
+      "user",
+      params.userId,
+      params.userName
+    );
+    const resolvedChatName =
+      params.chatType === "group"
+        ? this.store.resolveEntityDisplayName(
+            params.bot.id,
+            "group",
+            params.chatId,
+            params.chatName
+          )
+        : undefined;
+
     const entry: RunLogEntry = {
       id: `log_${crypto.randomBytes(6).toString("hex")}`,
       botConfigId: params.bot.id,
@@ -280,7 +317,9 @@ export class ChannelOrchestrator {
       source: params.source,
       chatType: params.chatType,
       chatId: params.chatId,
+      ...(resolvedChatName ? { chatName: resolvedChatName } : {}),
       userId: params.userId,
+      ...(resolvedUserName ? { userName: resolvedUserName } : {}),
       sessionId: params.sessionId,
       prompt: params.prompt,
       reply: params.reply,
