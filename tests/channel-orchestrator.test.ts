@@ -1043,4 +1043,93 @@ describe("ChannelOrchestrator & dual-sided pluggable architecture", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("requires credentials on POST/PUT /api/bots and auto-enables & connects newly created bots", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-im-web-create-"));
+    const wsDir = path.join(tmpDir, "workspace");
+    fs.mkdirSync(wsDir, { recursive: true });
+
+    const adapter = new MockAdapter();
+    const runner = new MockAgentRunner();
+    const app = createImChannel({
+      dataDir: tmpDir,
+      adapters: [adapter],
+      runner,
+      streamThrottleMs: 0,
+      autoStartEnabledBots: false,
+    });
+    const webServer = createWebServer(app, { port: 0 });
+
+    try {
+      const url = await webServer.start();
+
+      // Creating without credentials must fail even when enabled is omitted
+      const missingCredRes = await fetch(`${url}/api/bots`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "无凭证机器人",
+          platform: "mock-im",
+          credentials: {},
+          workspaceDir: wsDir,
+          permissionProfile: "readonly",
+        }),
+      });
+      assert.equal(missingCredRes.status, 400);
+      const missingCredBody = (await missingCredRes.json()) as { error: string };
+      assert.equal(missingCredBody.error, "缺少 appId 或 appSecret");
+
+      // Creating with valid credentials and without enabled defaults to enabled=true and connects
+      const createRes = await fetch(`${url}/api/bots`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "默认连接机器人",
+          platform: "mock-im",
+          credentials: { appId: "app_1", appSecret: "sec_1" },
+          workspaceDir: wsDir,
+          permissionProfile: "readonly",
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      const createdBody = (await createRes.json()) as {
+        bot: { id: string; enabled: boolean; runtimeStatus: { state: string } };
+      };
+      assert.equal(createdBody.bot.enabled, true);
+      assert.equal(createdBody.bot.runtimeStatus.state, "connected");
+
+      // Stop bot, then edit without enabled -> keeps stopped state, still validates credentials
+      const stopRes = await fetch(`${url}/api/bots/${createdBody.bot.id}/stop`, { method: "POST" });
+      assert.equal(stopRes.status, 200);
+
+      const invalidEditRes = await fetch(`${url}/api/bots/${createdBody.bot.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          credentials: { appId: "" },
+        }),
+      });
+      assert.equal(invalidEditRes.status, 400);
+
+      const validEditRes = await fetch(`${url}/api/bots/${createdBody.bot.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "已更新名称",
+          credentials: { appId: "app_1", appSecret: "" },
+        }),
+      });
+      assert.equal(validEditRes.status, 200);
+      const updatedBody = (await validEditRes.json()) as {
+        bot: { name: string; enabled: boolean; runtimeStatus: { state: string } };
+      };
+      assert.equal(updatedBody.bot.name, "已更新名称");
+      assert.equal(updatedBody.bot.enabled, false);
+      assert.equal(updatedBody.bot.runtimeStatus.state, "stopped");
+    } finally {
+      await webServer.stop();
+      await app.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

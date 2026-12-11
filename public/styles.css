@@ -2404,14 +2404,6 @@ textarea:focus {
   cursor: pointer;
 }
 
-.checkbox-inline {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  cursor: pointer;
-}
-
 .hint-text {
   margin: 0;
   font-size: 12px;

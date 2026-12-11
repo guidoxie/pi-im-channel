@@ -118,7 +118,6 @@
     botModel: document.getElementById("botModel"),
     botThinking: document.getElementById("botThinking"),
     botWelcome: document.getElementById("botWelcome"),
-    botEnabled: document.getElementById("botEnabled"),
     botFormError: document.getElementById("botFormError"),
     btnSaveBot: document.getElementById("btnSaveBot"),
 
@@ -1412,7 +1411,7 @@
     els.botWelcome.value = isEditing
       ? bot.welcomeMessage || ""
       : "你好！我是本地项目助手，直接发消息即可提问；发送 /new 开启新对话，发送 /bind 切换项目会话。";
-    els.botEnabled.checked = isEditing ? Boolean(bot.enabled) : false;
+    els.btnSaveBot.textContent = isEditing ? "保存配置" : "保存并连接";
 
     els.botModalBackdrop.classList.remove("hidden");
     if (isEditing && bot.workspaceDir) {
@@ -1467,7 +1466,6 @@
             if (poll.suggestedName && !els.botName.value.trim()) {
               els.botName.value = poll.suggestedName;
             }
-            els.botEnabled.checked = true;
             setCredTab("manual");
             showToast("扫码绑定成功，已自动填充凭证！");
           } else if (poll.status === "expired" || poll.status === "error") {
@@ -1547,7 +1545,6 @@
       model: els.botModel.value.trim(),
       thinking: els.botThinking.value,
       welcomeMessage: els.botWelcome.value,
-      enabled: els.botEnabled.checked,
     };
 
     els.btnSaveBot.disabled = true;
@@ -1567,7 +1564,7 @@
           method: "POST",
           body: JSON.stringify(payload),
         });
-        showToast("已创建项目机器人");
+        showToast("已创建项目机器人并启动连接");
       }
       closeBotModal();
       await loadBots(true);

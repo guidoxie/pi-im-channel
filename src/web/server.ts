@@ -360,7 +360,7 @@ export class WebServer {
       const name = typeof body.name === "string" ? body.name.trim() : "";
       const platform = typeof body.platform === "string" ? body.platform.trim() : "";
       const workspaceDir = typeof body.workspaceDir === "string" ? body.workspaceDir.trim() : "";
-      const enabled = Boolean(body.enabled);
+      const enabled = body.enabled !== undefined ? Boolean(body.enabled) : true;
       const permissionProfile = parsePermissionProfile(body.permissionProfile);
 
       if (!name) {
@@ -393,13 +393,10 @@ export class WebServer {
         }
       }
 
-      const hasAnyCredential = Object.values(credentials).some((v) => v.length > 0);
-      if (enabled || hasAnyCredential) {
-        const credErr = adapter.validateCredentials(credentials);
-        if (credErr) {
-          sendJson(res, 400, { error: credErr });
-          return;
-        }
+      const credErr = adapter.validateCredentials(credentials);
+      if (credErr) {
+        sendJson(res, 400, { error: credErr });
+        return;
       }
 
       const created = this.store.createBot({
@@ -483,12 +480,10 @@ export class WebServer {
 
       const nextEnabled =
         body.enabled !== undefined ? Boolean(body.enabled) : existing.enabled;
-      if (nextEnabled) {
-        const credErr = adapter.validateCredentials(mergedCredentials);
-        if (credErr) {
-          sendJson(res, 400, { error: credErr });
-          return;
-        }
+      const credErr = adapter.validateCredentials(mergedCredentials);
+      if (credErr) {
+        sendJson(res, 400, { error: credErr });
+        return;
       }
 
       const updated = this.store.updateBot(id, {
