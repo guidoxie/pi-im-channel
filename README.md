@@ -238,24 +238,25 @@ nameResolver.getDisplayName(botId, "user", userId);          // => "张三"
 | `/new` | 结束当前对话，下一条消息开启全新会话 |
 
 ```mermaid
-stateDiagram-v2
-    state "未绑定" as Unbound
-    state "候选列表" as List
-    state "占用检查" as Check
-    state "已绑定" as Bound
-    state "拒绝切换" as Rejected
+sequenceDiagram
+    actor User as 聊天窗口
+    participant Bot as 机器人
 
-    [*] --> Unbound
-    Unbound --> Bound: 发消息（自动新建）
-    Unbound --> List: /bind
-    Bound --> List: /bind
-    List --> Check: /bind 序号
-    Unbound --> Check: /bind 序号
-    Check --> Bound: 空闲 · 切换成功
-    Check --> Rejected: 已被其他窗口占用
-    Rejected --> List: /bind 重新查看
-    Bound --> Bound: 发消息（继续对话）
-    Bound --> Unbound: /unbind 或 /new
+    User->>Bot: 直接发消息
+    Bot-->>User: 自动新建会话并回复（后续延续此上下文）
+
+    User->>Bot: /bind
+    Bot-->>User: 列出最近 10 条会话（标出 [当前] / [已占用]）
+
+    User->>Bot: /bind 2
+    alt 会话空闲
+        Bot-->>User: 切换成功，展示该会话摘要
+    else 已被其他窗口占用
+        Bot-->>User: 拒绝切换（提示先在原窗口 /unbind）
+    end
+
+    User->>Bot: /unbind 或 /new
+    Bot-->>User: 解除关联，释放当前会话
 ```
 
 ---
