@@ -34,31 +34,31 @@ flowchart LR
     subgraph LEFT["左侧 · IM 通道层"]
         direction TB
         CHAT["IM 单聊 / 群聊"]
-        ADAPTER["IM 适配器<br/>企业微信 · 钉钉 · 飞书"]
+        ADAPTER["IM 适配器<br/>企微 · 钉钉 · 飞书"]
         CHAT -- "长连接收发" --> ADAPTER
     end
 
     subgraph CORE["中间 · 核心编排层"]
         direction TB
-        ORCH["消息编排与并发队列<br/>/bind · /unbind · /new"]
-        SM["会话绑定管理<br/>单窗口 1:1 独占绑定"]
-        NAME["用户名 / 群名解析"]
+        ORCH["消息编排与并发<br/>/bind /unbind /new"]
+        SM["会话绑定管理<br/>单窗口 1:1 独占"]
+        NAME["用户名与群名<br/>解析与缓存"]
         ORCH --> SM
         ORCH --> NAME
     end
 
     subgraph RIGHT["右侧 · Agent 执行层"]
         direction TB
-        RUNNER["AgentRunner<br/>默认 PiCliRunner / 自定义引擎"]
-        STORE[("会话存储<br/>由执行器自行管理")]
-        RUNNER <--> STORE
+        RUNNER["AgentRunner<br/>PiCliRunner<br/>或自定义引擎"]
+        STORE[("会话存储<br/>由执行器管理")]
+        RUNNER -- "读写会话" --> STORE
     end
 
-    WEB["可选 · 本地 Web 管理台<br/>127.0.0.1:3456"]
+    WEB["可选 · Web 管理台<br/>127.0.0.1:3456"]
 
-    ADAPTER -- "统一消息事件" --> ORCH
+    LEFT -- "统一消息事件" --> CORE
     WEB -. "机器人配置 / 主动推送" .-> CORE
-    ORCH -- "执行对话 / 列举会话" --> RUNNER
+    CORE -- "执行对话 / 列举会话" --> RIGHT
 ```
 
 | 层 | 目录 | 说明 |
